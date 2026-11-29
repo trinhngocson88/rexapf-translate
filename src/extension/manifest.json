@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "VietSub Thuyết minh – Lồng tiếng dịch YouTube",
+  "short_name": "VietSub",
+  "version": "0.1.0",
+  "description": "Nghe thuyết minh video YouTube sang Tiếng Việt và nhiều ngôn ngữ khác: AI dịch phụ đề + giọng đọc, khớp theo thời gian video.",
+  "minimum_chrome_version": "116",
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": { "default_popup": "popup/popup.html", "default_icon": { "16": "icons/16.png", "32": "icons/32.png" } },
+  "options_page": "options/options.html",
+  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": ["storage", "tts"],
+  "host_permissions": ["https://www.youtube.com/*", "https://m.youtube.com/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*", "https://m.youtube.com/*"],
+      "js": ["page-hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://www.youtube.com/*", "https://m.youtube.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

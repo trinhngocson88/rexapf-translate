@@ -1,0 +1,34 @@
+/** Kênh postMessage giữa page-hook (MAIN world) và content script (ISOLATED world). */
+export const BRIDGE = 'rexapf-vietsub';
+
+export interface CaptionTrackInfo {
+  baseUrl: string;
+  languageCode: string;
+  kind: string; // 'asr' = tự động
+  name: string;
+  vssId: string;
+  isTranslatable: boolean;
+}
+
+export interface PlayerInfo {
+  videoId: string;
+  title: string;
+  tracks: CaptionTrackInfo[];
+  isLive: boolean;
+}
+
+export type HookRequest =
+  | { kind: 'player' }
+  | { kind: 'captions'; videoId: string; baseUrl: string; languageCode: string; tlang?: string };
+
+export type HookResponse =
+  | { kind: 'player'; info: PlayerInfo | null }
+  | { kind: 'captions'; ok: true; json: unknown }
+  | { kind: 'captions'; ok: false; error: string };
+
+export interface BridgeEnvelope {
+  channel: typeof BRIDGE;
+  dir: 'toHook' | 'toContent';
+  id: number;
+  payload: HookRequest | HookResponse;
+}

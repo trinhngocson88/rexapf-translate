@@ -1,0 +1,115 @@
+/** Một câu phụ đề có mốc thời gian (giây). */
+export interface Cue {
+  start: number;
+  end: number;
+  text: string;
+}
+
+/** Một đoạn nhỏ (từ/dòng) trước khi gộp thành câu. */
+export interface Chunk {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export type Engine = 'llm' | 'youtube';
+export type Mode = 'direct' | 'server';
+
+/** Cài đặt đồng bộ (chrome.storage.sync) — không chứa bí mật. */
+export interface Settings {
+  enabled: boolean;
+  targetLang: string;
+  sourceLang: string; // 'auto' hoặc mã ngôn ngữ
+  engine: Engine;
+  voiceName: string; // '' = tự chọn theo ngôn ngữ
+  rate: number; // tốc độ đọc cơ bản
+  maxRate: number; // tốc độ tối đa khi cần đuổi kịp
+  pitch: number;
+  ttsVolume: number; // 0..1
+  duckVolume: number; // 0..1: âm lượng gốc khi đang thuyết minh
+  showSubtitles: boolean;
+  mode: Mode;
+  llmBaseUrl: string;
+  llmModel: string;
+  serverUrl: string;
+}
+
+/** Bí mật lưu riêng trong chrome.storage.local. */
+export interface Secrets {
+  llmApiKey: string;
+  licenseKey: string;
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  enabled: true,
+  targetLang: 'vi',
+  sourceLang: 'auto',
+  engine: 'llm',
+  voiceName: '',
+  rate: 1.1,
+  maxRate: 1.8,
+  pitch: 1,
+  ttsVolume: 1,
+  duckVolume: 0.2,
+  showSubtitles: true,
+  mode: 'direct',
+  llmBaseUrl: 'https://api.openai.com/v1',
+  llmModel: 'gpt-4o-mini',
+  serverUrl: 'http://localhost:8787',
+};
+
+export const DEFAULT_SECRETS: Secrets = { llmApiKey: '', licenseKey: '' };
+
+export interface TranslateItem {
+  text: string;
+  dur: number; // thời lượng khả dụng (giây) để đọc câu này
+}
+
+export interface TranslateRequest {
+  items: TranslateItem[];
+  sourceLang: string;
+  targetLang: string;
+  context: string[];
+  videoId?: string;
+  title?: string;
+}
+
+export type DubState = 'idle' | 'loading' | 'ready' | 'nocaptions' | 'same-lang' | 'error' | 'disabled';
+
+export interface DubStatus {
+  state: DubState;
+  message: string;
+  videoId?: string;
+  track?: { lang: string; kind: string; name: string };
+  cues: number;
+  translated: number;
+  spoken: number;
+}
+
+// ---- Thông điệp gửi tới background ----
+export type BgMessage =
+  | { type: 'translate'; req: TranslateRequest }
+  | {
+      type: 'tts.speak';
+      text: string;
+      lang: string;
+      voiceName: string;
+      rate: number;
+      pitch: number;
+      volume: number;
+    }
+  | { type: 'tts.stop' }
+  | { type: 'testConnection' }
+  | { type: 'account' };
+
+export type TtsResult = { ok: boolean; event: string; ms: number; error?: string };
+export type TranslateResult =
+  | { ok: true; translations: string[]; usage?: Usage }
+  | { ok: false; error: string };
+
+export interface Usage {
+  plan: string;
+  used: number;
+  limit: number;
+  periodStart: string;
+}

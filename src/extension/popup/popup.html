@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <link rel="stylesheet" href="../ui.css" />
+  <style>
+    body { width: 320px; padding: 14px; }
+    .val { color: var(--muted); font-weight: 400; }
+  </style>
+</head>
+<body>
+  <div class="row">
+    <h1><span class="logo">VS</span> VietSub Thuyết minh</h1>
+    <label class="switch" title="Bật/tắt"><input type="checkbox" id="enabled" /><span></span></label>
+  </div>
+
+  <div class="card status" style="margin-top:12px">
+    <span class="dot" id="dot"></span>
+    <div>
+      <div id="statusText">Mở một video YouTube để bắt đầu</div>
+      <div class="hint" id="statusDetail"></div>
+    </div>
+  </div>
+
+  <label for="targetLang">Thuyết minh sang</label>
+  <select id="targetLang"></select>
+
+  <label>Bộ dịch</label>
+  <div class="seg">
+    <label><input type="radio" name="engine" value="llm" /><span>AI (chất lượng)</span></label>
+    <label><input type="radio" name="engine" value="youtube" /><span>YouTube (miễn phí)</span></label>
+  </div>
+
+  <label for="voiceName">Giọng đọc</label>
+  <select id="voiceName"></select>
+
+  <label for="rate">Tốc độ đọc <span class="val" id="rateVal"></span></label>
+  <input type="range" id="rate" min="0.7" max="1.8" step="0.05" />
+
+  <label for="duckVolume">Âm lượng tiếng gốc khi thuyết minh <span class="val" id="duckVal"></span></label>
+  <input type="range" id="duckVolume" min="0" max="1" step="0.05" />
+
+  <label for="ttsVolume">Âm lượng giọng thuyết minh <span class="val" id="ttsVal"></span></label>
+  <input type="range" id="ttsVolume" min="0.1" max="1" step="0.05" />
+
+  <div class="row" style="margin-top:12px">
+    <span>Hiện phụ đề dịch</span>
+    <label class="switch"><input type="checkbox" id="showSubtitles" /><span></span></label>
+  </div>
+
+  <div class="row" style="margin-top:14px">
+    <button class="btn ghost" id="reload">Tải lại phụ đề</button>
+    <button class="btn ghost" id="options">Cài đặt API…</button>
+  </div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

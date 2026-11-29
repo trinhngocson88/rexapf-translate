@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <title>VietSub Thuyết minh — Cài đặt</title>
+  <link rel="stylesheet" href="../ui.css" />
+  <style>
+    body { max-width: 640px; margin: 32px auto; padding: 0 20px; font-size: 14px; }
+    .panel { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-top: 14px; }
+    .actions { display: flex; gap: 8px; margin-top: 14px; align-items: center; }
+    #result, #acct { margin-left: 6px; }
+    [data-mode] { display: none; }
+    body.direct [data-mode=direct], body.server [data-mode=server] { display: block; }
+  </style>
+</head>
+<body>
+  <h1><span class="logo">VS</span> VietSub Thuyết minh — Cài đặt</h1>
+  <p class="hint">Thuyết minh video YouTube sang ngôn ngữ bạn chọn, dùng phụ đề của video + AI dịch + giọng đọc có sẵn của Chrome.</p>
+
+  <h2>Chế độ kết nối</h2>
+  <div class="seg">
+    <label><input type="radio" name="mode" value="direct" /><span>Tự dùng API key (OpenAI-compatible)</span></label>
+    <label><input type="radio" name="mode" value="server" /><span>Tài khoản VietSub (License)</span></label>
+  </div>
+
+  <div class="panel" data-mode="direct">
+    <label for="llmBaseUrl">Base URL</label>
+    <input type="url" id="llmBaseUrl" placeholder="https://api.openai.com/v1" />
+    <div class="hint">Bất kỳ API tương thích OpenAI: OpenAI, DeepSeek (https://api.deepseek.com/v1), OpenRouter, Groq, Ollama (http://localhost:11434/v1)…</div>
+    <label for="llmApiKey">API key</label>
+    <input type="password" id="llmApiKey" placeholder="sk-…" autocomplete="off" />
+    <div class="hint">Key chỉ lưu trên máy này (chrome.storage.local), không đồng bộ.</div>
+    <label for="llmModel">Model</label>
+    <input type="text" id="llmModel" placeholder="gpt-4o-mini" />
+  </div>
+
+  <div class="panel" data-mode="server">
+    <label for="serverUrl">Máy chủ VietSub</label>
+    <input type="url" id="serverUrl" placeholder="https://api.vietsub.example" />
+    <label for="licenseKey">License key</label>
+    <input type="password" id="licenseKey" placeholder="vs_live_…" autocomplete="off" />
+    <div class="actions"><button class="btn ghost" id="checkAcct">Kiểm tra tài khoản</button><span id="acct" class="hint"></span></div>
+  </div>
+
+  <h2>Nguồn phụ đề</h2>
+  <label for="sourceLang">Ngôn ngữ gốc của video</label>
+  <select id="sourceLang"><option value="auto">Tự nhận diện</option></select>
+
+  <h2>Giọng đọc</h2>
+  <label for="maxRate">Tốc độ tối đa khi cần đuổi kịp lời thoại: <span id="maxRateVal"></span></label>
+  <input type="range" id="maxRate" min="1.2" max="2.5" step="0.1" />
+  <label for="pitch">Cao độ giọng: <span id="pitchVal"></span></label>
+  <input type="range" id="pitch" min="0.5" max="1.5" step="0.05" />
+  <div class="actions">
+    <button class="btn ghost" id="testVoice">Nghe thử giọng</button>
+    <span class="hint" id="voiceInfo"></span>
+  </div>
+
+  <div class="actions" style="margin-top:24px">
+    <button class="btn" id="save">Lưu</button>
+    <button class="btn ghost" id="test">Lưu &amp; kiểm tra kết nối</button>
+    <span id="result"></span>
+  </div>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

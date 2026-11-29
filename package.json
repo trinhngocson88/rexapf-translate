@@ -1,0 +1,30 @@
+{
+  "name": "rexapf-vietsub",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Chrome extension thuyết minh (lồng tiếng dịch) video YouTube + backend proxy thương mại",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "zip": "node scripts/build.mjs --zip",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "server": "node server/src/index.ts",
+    "server:dev": "node --watch server/src/index.ts",
+    "e2e": "node e2e/mock-youtube.mjs",
+    "license:create": "node server/src/cli.ts create",
+    "license:list": "node server/src/cli.ts list"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.9",
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "puppeteer-core": "^25.19.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
