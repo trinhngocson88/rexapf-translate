@@ -19,13 +19,27 @@ Trang Cài đặt tự mở: nhập **Base URL / API key / Model** → *Lưu & k
 ## Cách dùng
 Mở video YouTube → extension tự thuyết minh. Popup: bật/tắt, ngôn ngữ đích, bộ dịch (AI / YouTube auto-translate miễn phí), giọng, tốc độ, âm lượng tiếng gốc, phụ đề dịch.
 
+## Giọng VieNeu AI (tự nhập key)
+1. Tạo API key tại [vieneu.io → Developer](https://www.vieneu.io/#/developer) (`vn_sk_…`, cần gói token đang hoạt động).
+2. Cài đặt → **Giọng đọc → VieNeu AI** → dán key → **Lưu** (Chrome hỏi quyền truy cập `api.vieneu.io`).
+3. Chọn giọng (mặc định **Ban Mai** — nữ, Bắc, tin tức), lọc theo miền/giới tính, **Nghe thử**, **Xem số dư token**. Popup cũng đổi được nguồn giọng và giọng.
+
+Cách chạy: background gọi `POST /api/v1/audio/speech` (mp3 24 kHz, `speed: 1`) cho các câu trong ~35s tới, tối đa 3 yêu cầu song song;
+audio lưu trong CacheStorage (khóa = giọng + nội dung, ≤4000 câu) nên xem lại/tua lại không tốn token. Offscreen document phát audio,
+tăng tốc tại chỗ (`playbackRate`, giữ cao độ) dựa trên **thời lượng thật** để khớp lời thoại. Câu chưa có audio đúng lúc thì bỏ (không đọc trễ dồn).
+Lỗi 401/403 (key sai, hết token, gói hết hạn) → tự chuyển giọng Chrome và báo trên badge; 429/503 → tạm dừng theo `Retry-After` rồi thử lại.
+
+Chi phí ước tính: ~2,2 token/ký tự (engine v4), tối thiểu 50 ký tự/lần gọi → ~40k ký tự thoại/giờ ≈ 90–110k token/giờ video.
+Lưu ý pháp lý: ToS VieNeu §5.1 cấm thương mại hóa/phân phối lại giọng thư viện khi chưa có văn bản đồng ý → bản hiện tại chỉ hỗ trợ khách **tự dùng key của mình**; muốn bán gói có giọng VieNeu qua server cần thỏa thuận với VieNeu (sonduong@vieneu.io).
+
 ## Cấu trúc
 
 | Thư mục | Vai trò |
 |---|---|
 | `src/extension/page-hook.ts` | MAIN world: đọc danh sách phụ đề từ player, bắt URL/nội dung `timedtext` mà player tải (có PoToken) |
 | `src/extension/content.ts` | Chọn track, dịch trước theo lô (nhìn trước 120s), lịch đọc, ducking âm lượng, xử lý tua/pause/quảng cáo/SPA |
-| `src/extension/background.ts` | Gọi LLM hoặc server, đọc bằng `chrome.tts` |
+| `src/extension/background.ts` | Gọi LLM hoặc server, đọc bằng `chrome.tts`; client VieNeu (tạo audio, cache, danh sách giọng, số dư) |
+| `src/extension/offscreen/` | Phát/đo thời lượng audio VieNeu ngoài trang YouTube |
 | `src/shared/*` | Gộp câu phụ đề, prompt dịch + parse, scheduler (tăng tốc đọc khi câu dài), storage/cache |
 | `server/` | Backend thương mại: License key, hạn mức ký tự/tháng theo gói, cache bản dịch dùng chung, API admin |
 
@@ -48,10 +62,11 @@ Trong extension: Cài đặt → **Tài khoản VietSub (License)** → nhập U
 ```bash
 npm test        # unit: gộp phụ đề, prompt/parse LLM, scheduler, server (license/quota/cache)
 npm run e2e     # nạp extension thật vào Chrome, YouTube giả lập (có PoToken) + LLM giả
+TTS=vieneu npm run e2e   # như trên với VieNeu giả lập: tạo/phát audio, không gọi trùng, key sai → giọng Chrome
 ```
 
 ## Giới hạn hiện tại / hướng tiếp
 - Cần video **có phụ đề** (thủ công hoặc tự động). Video không phụ đề/livestream → giai đoạn 2: `tabCapture` + STT.
 - YouTube đổi cơ chế phụ đề (PoToken) thường xuyên → page-hook dùng chính request của player; cần theo dõi khi YouTube cập nhật.
-- Giọng Chrome miễn phí phụ thuộc hệ điều hành; bản sau thêm TTS cloud (Google/Azure) qua server.
+- Giọng Chrome miễn phí phụ thuộc hệ điều hành; giọng VieNeu cần key riêng của khách (chưa có proxy VieNeu ở server).
 - Trước khi lên Chrome Web Store: chính sách quyền riêng tư, trang thanh toán (gắn license), tên/thương hiệu không dùng chữ "YouTube".

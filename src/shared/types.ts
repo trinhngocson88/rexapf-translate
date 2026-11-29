@@ -13,6 +13,7 @@ export interface Chunk {
 }
 
 export type Engine = 'llm' | 'youtube';
+export type TtsProvider = 'chrome' | 'vieneu';
 export type Mode = 'direct' | 'server';
 
 /** Cài đặt đồng bộ (chrome.storage.sync) — không chứa bí mật. */
@@ -32,12 +33,16 @@ export interface Settings {
   llmBaseUrl: string;
   llmModel: string;
   serverUrl: string;
+  ttsProvider: TtsProvider; // nguồn giọng đọc
+  vieneuVoice: string; // id giọng VieNeu (GET /v1/voices)
+  vieneuBaseUrl: string;
 }
 
 /** Bí mật lưu riêng trong chrome.storage.local. */
 export interface Secrets {
   llmApiKey: string;
   licenseKey: string;
+  vieneuApiKey: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -56,9 +61,12 @@ export const DEFAULT_SETTINGS: Settings = {
   llmBaseUrl: 'https://api.openai.com/v1',
   llmModel: 'gpt-4o-mini',
   serverUrl: 'http://localhost:8787',
+  ttsProvider: 'chrome',
+  vieneuVoice: 'Ban Mai',
+  vieneuBaseUrl: 'https://api.vieneu.io/api/v1',
 };
 
-export const DEFAULT_SECRETS: Secrets = { llmApiKey: '', licenseKey: '' };
+export const DEFAULT_SECRETS: Secrets = { llmApiKey: '', licenseKey: '', vieneuApiKey: '' };
 
 export interface TranslateItem {
   text: string;
@@ -84,6 +92,8 @@ export interface DubStatus {
   cues: number;
   translated: number;
   spoken: number;
+  voice?: string; // nguồn giọng đang dùng, vd "VieNeu · Ban Mai"
+  audioReady?: number; // số câu đã tạo sẵn audio (VieNeu)
 }
 
 // ---- Thông điệp gửi tới background ----
@@ -99,6 +109,13 @@ export type BgMessage =
       volume: number;
     }
   | { type: 'tts.stop' }
+  | { type: 'vieneu.synth'; text: string; voice?: string }
+  | { type: 'audio.play'; url: string; rate: number; volume: number }
+  | { type: 'audio.stop' }
+  | { type: 'vieneu.voices'; refresh?: boolean }
+  | { type: 'vieneu.account' }
+  | { type: 'vieneu.preview'; text: string; voice: string; rate: number; volume: number }
+  | { type: 'vieneu.clearCache' }
   | { type: 'testConnection' }
   | { type: 'account' };
 
@@ -112,4 +129,18 @@ export interface Usage {
   used: number;
   limit: number;
   periodStart: string;
+}
+
+/** Kết quả tạo giọng VieNeu. `fatal` = lỗi không thể tự khỏi (key sai, hết token…) → chuyển sang giọng Chrome. */
+export type SynthResult =
+  | { ok: true; url: string; duration: number; cached: boolean; chars: number }
+  | { ok: false; error: string; fatal: boolean; retryAfter?: number };
+
+export interface VieneuVoice {
+  id: string;
+  name?: string;
+  description?: string;
+  gender?: string | null;
+  region?: string | null;
+  kind: 'catalog' | 'cloned';
 }

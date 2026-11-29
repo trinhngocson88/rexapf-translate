@@ -20,6 +20,10 @@ export interface PlanInput {
   playbackRate: number;
   cps: number; // ký tự / giây ở rate 1.0 (đã hiệu chỉnh)
   lateTolerance: number; // được phép đọc trễ tối đa bao nhiêu giây so với start
+  /** Thời lượng thật (giây, ở tốc độ 1) của audio đã tạo sẵn — dùng thay cho ước lượng cps. */
+  durations?: Map<number, number>;
+  /** Trả true nếu câu i phải chờ audio tạo sẵn (giọng cloud); chưa có thì chờ, quá trễ thì bỏ. */
+  requireAudio?: (index: number) => boolean;
 }
 
 /** Ước lượng thời gian (giây) đọc một câu ở rate cho trước. */
@@ -50,7 +54,9 @@ export function planNext(p: PlanInput): SpeechPlan | null {
     const windowEnd = next ? Math.max(cue.end, next.start) : cue.end + 2;
     const available = Math.max(0.4, (windowEnd - p.time) / p.playbackRate);
     const base = p.baseRate * p.playbackRate;
-    const need = estimateSeconds(text, base, p.cps);
+    const dur = p.durations?.get(i);
+    if (dur === undefined && p.requireAudio?.(i)) return null; // chờ audio sẵn sàng
+    const need = dur !== undefined ? dur / base + 0.05 : estimateSeconds(text, base, p.cps);
     let rate = base;
     if (need > available) rate = base * (need / available);
     rate = Math.min(Math.max(rate, base), p.maxRate * Math.max(1, p.playbackRate));

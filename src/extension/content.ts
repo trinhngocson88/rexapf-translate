@@ -9,12 +9,15 @@ import { findCueIndex, json3ToCues, json3ToCuesKeepLines, type Json3 } from '../
 import { getLanguage, sameLang } from '../shared/languages.ts';
 import { planNext, updateCps } from '../shared/scheduler.ts';
 import { cacheGet, cacheSet, getSettings } from '../shared/storage.ts';
-import type { BgMessage, Cue, DubStatus, Settings, TranslateResult, TtsResult } from '../shared/types.ts';
+import type { BgMessage, Cue, DubStatus, Settings, SynthResult, TranslateResult, TtsResult } from '../shared/types.ts';
 import { Overlay } from './overlay.ts';
 
 const BATCH = 24;
 const LOOKAHEAD_S = 120;
 const TICK_MS = 120;
+/** Giọng VieNeu: tạo audio trước bao nhiêu giây (đủ bù độ trễ mạng, không tạo thừa nếu người xem bỏ ngang). */
+const AUDIO_LOOKAHEAD_S = 35;
+const AUDIO_CONCURRENCY = 3;
 
 // ---------- Bridge tới page-hook ----------
 let bridgeSeq = 0;
@@ -60,13 +63,25 @@ interface Session {
   cacheKey: string;
   translating: boolean;
   failures: number;
+  /** Audio VieNeu đã tạo sẵn: index → {url, duration}. */
+  audio: Map<number, { url: string; duration: number }>;
+  audioPending: Set<number>;
+  audioFails: Map<number, number>;
 }
 
 let settings: Settings;
 let session: Session | null = null;
 let sessionToken = 0;
 let status: DubStatus = { state: 'idle', message: 'Đang chờ video', cues: 0, translated: 0, spoken: 0 };
-let speaking: { index: number } | null = null;
+let speaking: { index: number; kind: 'chrome' | 'vieneu' } | null = null;
+/** Lỗi VieNeu không tự khỏi (key sai, hết token…) → tạm dùng giọng Chrome tới khi đổi cài đặt. */
+let vieneuDown: string | null = null;
+let vieneuPauseUntil = 0;
+const useVieneu = () => settings.ttsProvider === 'vieneu' && !vieneuDown;
+function voiceLabel(): string {
+  if (settings.ttsProvider !== 'vieneu') return 'Giọng Chrome';
+  return vieneuDown ? 'Giọng Chrome (dự phòng)' : `VieNeu · ${settings.vieneuVoice}`;
+}
 let cpsEstimate = 14;
 const overlay = new Overlay();
 
@@ -76,7 +91,9 @@ function setStatus(patch: Partial<DubStatus>) {
     status.cues = session.cues.length;
     status.translated = session.translations.size;
     status.spoken = session.spoken.size;
+    status.audioReady = session.audio.size;
   }
+  status.voice = voiceLabel();
   overlay.setBadge(status.state, status.message);
 }
 
@@ -124,8 +141,9 @@ const duck = {
 
 function stopSpeech() {
   if (speaking) {
+    const kind = speaking.kind;
     speaking = null;
-    void bg({ type: 'tts.stop' });
+    void bg({ type: kind === 'vieneu' ? 'audio.stop' : 'tts.stop' });
   }
   duck.apply(false);
 }
@@ -213,6 +231,9 @@ async function startSession(videoId: string) {
     cacheKey,
     translating: false,
     failures: 0,
+    audio: new Map(),
+    audioPending: new Set(),
+    audioFails: new Map(),
   };
   cpsEstimate = getLanguage(settings.targetLang).cps;
   const v = video();
@@ -292,27 +313,75 @@ async function pumpTranslations() {
   }
 }
 
+// ---------- Tạo trước audio VieNeu ----------
+function pumpAudio() {
+  const s = session;
+  const v = video();
+  if (!s || !v || !useVieneu() || v.paused || adShowing() || Date.now() < vieneuPauseUntil) return;
+  if (s.audioPending.size >= AUDIO_CONCURRENCY) return;
+  const t = v.currentTime;
+  const horizon = t + AUDIO_LOOKAHEAD_S * Math.max(1, v.playbackRate);
+  for (let i = Math.max(0, findCueIndex(s.cues, t) - 1); i < s.cues.length && s.cues[i]!.start < horizon; i++) {
+    if (s.audioPending.size >= AUDIO_CONCURRENCY) break;
+    if (s.spoken.has(i) || s.audio.has(i) || s.audioPending.has(i) || (s.audioFails.get(i) ?? 0) >= 2) continue;
+    const text = s.translations.get(i);
+    if (!text?.trim()) continue;
+    s.audioPending.add(i);
+    void bg<SynthResult>({ type: 'vieneu.synth', text })
+      .catch((e) => ({ ok: false, fatal: false, error: String(e) }) as SynthResult)
+      .then((r) => {
+        s.audioPending.delete(i);
+        if (session !== s) return;
+        if (r.ok) {
+          s.audio.set(i, { url: r.url, duration: r.duration });
+          if (status.state === 'ready' && /VieNeu/.test(status.message)) setStatus({ message: 'Đang thuyết minh' });
+          else setStatus({});
+          return;
+        }
+        s.audioFails.set(i, (s.audioFails.get(i) ?? 0) + 1);
+        if (r.fatal) {
+          vieneuDown = r.error;
+          setStatus({ message: `${r.error} → tạm dùng giọng Chrome` });
+        } else {
+          if (r.retryAfter) vieneuPauseUntil = Date.now() + r.retryAfter * 1000;
+          setStatus({ message: r.error });
+        }
+      });
+  }
+}
+
+/** Câu i phải chờ audio VieNeu (chưa lỗi quá 2 lần). */
+function needsAudio(i: number): boolean {
+  return useVieneu() && !!session && (session.audioFails.get(i) ?? 0) < 2;
+}
+
 // ---------- Vòng lặp phát ----------
 async function speakCue(index: number, rate: number) {
   const s = session!;
   const text = s.translations.get(index) ?? '';
   s.spoken.add(index);
-  speaking = { index };
+  const clip = useVieneu() ? s.audio.get(index) : undefined;
+  speaking = { index, kind: clip ? 'vieneu' : 'chrome' };
   duck.apply(true);
   if (settings.showSubtitles) overlay.setText(text);
   const lang = getLanguage(settings.targetLang).tts;
-  const res = await bg<TtsResult>({
-    type: 'tts.speak',
-    text,
-    lang,
-    voiceName: settings.voiceName,
-    rate,
-    pitch: settings.pitch,
-    volume: settings.ttsVolume,
-  }).catch(() => ({ ok: false, event: 'error', ms: 0 }) as TtsResult);
+  const res = clip
+    ? await bg<TtsResult>({ type: 'audio.play', url: clip.url, rate, volume: settings.ttsVolume }).catch(
+        () => ({ ok: false, event: 'error', ms: 0 }) as TtsResult,
+      )
+    : await bg<TtsResult>({
+        type: 'tts.speak',
+        text,
+        lang,
+        voiceName: settings.voiceName,
+        rate,
+        pitch: settings.pitch,
+        volume: settings.ttsVolume,
+      }).catch(() => ({ ok: false, event: 'error', ms: 0 }) as TtsResult);
   if (speaking?.index !== index) return; // đã bị dừng/thay thế
   speaking = null;
-  if (res.ok) cpsEstimate = updateCps(cpsEstimate, text, rate, res.ms);
+  if (clip) s.audio.delete(index); // giải phóng; nếu tua lại sẽ lấy từ cache (không tốn token)
+  if (res.ok && !clip) cpsEstimate = updateCps(cpsEstimate, text, rate, res.ms);
   setStatus({});
   // Giữ duck nếu câu kế tiếp sắp bắt đầu ngay để tránh âm lượng nhấp nháy.
   const v = video();
@@ -329,8 +398,9 @@ function tick() {
     if (speaking) stopSpeech();
     return;
   }
-  if (speaking) return;
   if (s.needsTranslate && !s.translating) void pumpTranslations();
+  pumpAudio();
+  if (speaking) return;
   const plan = planNext({
     cues: s.cues,
     translations: s.translations,
@@ -341,6 +411,8 @@ function tick() {
     playbackRate: v.playbackRate || 1,
     cps: cpsEstimate,
     lateTolerance: 1.2,
+    durations: useVieneu() ? new Map([...s.audio].map(([k, a]) => [k, a.duration])) : undefined,
+    requireAudio: needsAudio,
   });
   if (plan) void speakCue(plan.index, plan.rate);
   else if (duck.active) {
@@ -411,6 +483,25 @@ chrome.storage.onChanged.addListener((changes, area) => {
   } else if (duck.active) {
     const v = video();
     if (v) duck.set(v, duck.userVolume * settings.duckVolume);
+  }
+  if (prev.ttsProvider !== settings.ttsProvider || prev.vieneuVoice !== settings.vieneuVoice) resetVieneu();
+});
+
+function resetVieneu() {
+  vieneuDown = null;
+  vieneuPauseUntil = 0;
+  stopSpeech();
+  if (session) {
+    session.audio.clear();
+    session.audioFails.clear();
+  }
+  setStatus({ message: status.state === 'ready' ? 'Đang thuyết minh' : status.message });
+}
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.secrets) {
+    const a = (changes.secrets.oldValue as any)?.vieneuApiKey;
+    const b = (changes.secrets.newValue as any)?.vieneuApiKey;
+    if (a !== b) resetVieneu();
   }
 });
 

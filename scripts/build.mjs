@@ -25,6 +25,7 @@ const copyStatic = () => {
   mkdirSync(join(out, 'options'), { recursive: true });
   cpSync(join(src, 'popup/popup.html'), join(out, 'popup/popup.html'));
   cpSync(join(src, 'options/options.html'), join(out, 'options/options.html'));
+  cpSync(join(src, 'offscreen/offscreen.html'), join(out, 'offscreen/offscreen.html'));
 };
 
 const common = { bundle: true, target: 'chrome116', sourcemap: watch ? 'inline' : false, minify: !watch, logLevel: 'info' };
@@ -35,6 +36,7 @@ const builds = [
       background: join(src, 'background.ts'),
       'popup/popup': join(src, 'popup/popup.ts'),
       'options/options': join(src, 'options/options.ts'),
+      'offscreen/offscreen': join(src, 'offscreen/offscreen.ts'),
     },
     format: 'esm',
     outdir: out,

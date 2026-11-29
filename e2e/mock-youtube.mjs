@@ -5,15 +5,18 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 // Chạy: npm run build && npm run e2e   (CHROME=/đường/dẫn/chrome để đổi trình duyệt)
+//       TTS=vieneu npm run e2e          → thử giọng VieNeu (API giả lập) + tự chuyển giọng Chrome khi key sai
 const EXT = join(dirname(fileURLToPath(import.meta.url)), '../dist/extension');
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-// WAV im lặng 60s, 8kHz mono
-const WAV = (() => {
-  const n = 8000 * 60 * 2, b = Buffer.alloc(44 + n);
+const VIENEU = process.env.TTS === 'vieneu';
+// WAV im lặng, 8kHz mono
+const wav = (seconds) => {
+  const n = Math.round(8000 * seconds) * 2, b = Buffer.alloc(44 + n);
   b.write('RIFF', 0); b.writeUInt32LE(36 + n, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
   b.writeUInt32LE(8000, 24); b.writeUInt32LE(16000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n, 40);
   return b;
-})();
+};
+const WAV = wav(60);
 const REQUIRE_POT = process.env.POT !== '0';
 
 // Phụ đề ASR giả: 10 câu, mỗi câu 3s
@@ -45,13 +48,26 @@ const html = (vid) => `<!doctype html><html><head><title>Mock - YouTube</title><
 </script></body></html>`;
 
 let llmCalls = 0;
+const vieneuCalls = [];
 const mock = http.createServer(async (req, res) => {
-  console.log('[llm]', req.method, req.url);
+  console.log('[mock]', req.method, req.url);
   res.setHeader('access-control-allow-origin','*'); res.setHeader('access-control-allow-headers','*');
   if (req.method !== 'POST') return res.end();
   let body = '';
   for await (const c of req) body += c;
   const j = JSON.parse(body);
+  if (req.url === '/api/v1/audio/speech') {
+    // VieNeu giả: key đúng → WAV dài 0,07s/ký tự; key sai → 401 kiểu OpenAI.
+    const auth = req.headers.authorization;
+    vieneuCalls.push({ auth, ...j });
+    if (auth !== 'Bearer vn_sk_test_good') {
+      res.statusCode = 401;
+      res.setHeader('content-type', 'application/json');
+      return res.end(JSON.stringify({ error: { message: 'Invalid API key', type: 'invalid_request_error', code: 'invalid_api_key' } }));
+    }
+    res.setHeader('content-type', 'audio/wav');
+    return res.end(wav(Math.max(0.6, j.input.length * 0.07)));
+  }
   const lines = JSON.parse(j.messages[1].content.split('lines:\n')[1]);
   llmCalls++;
   const t = lines.map((l) => l.text.replace('This is sentence number', 'Đây là câu số'));
@@ -68,9 +84,18 @@ const browser = await puppeteer.launch({
   args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'],
 });
 const sw = await (await browser.waitForTarget((t) => t.type() === 'service_worker' && t.url().endsWith('background.js'))).worker();
-await sw.evaluate(async () => {
+await sw.evaluate(async (vieneu) => {
   const cur = (await chrome.storage.sync.get('settings')).settings ?? {};
-  await chrome.storage.sync.set({ settings: { ...cur, llmBaseUrl: 'http://localhost:8899/v1', llmModel: 'mock', mode: 'direct', targetLang: 'vi', duckVolume: 0.2 } });
+  await chrome.storage.sync.set({ settings: { ...cur, llmBaseUrl: 'http://localhost:8899/v1', llmModel: 'mock', mode: 'direct', targetLang: 'vi', duckVolume: 0.2,
+    ...(vieneu ? { ttsProvider: 'vieneu', vieneuBaseUrl: 'http://localhost:8899/api/v1' } : {}) } });
+  if (vieneu) await chrome.storage.local.set({ secrets: { vieneuApiKey: 'vn_sk_test_good' } });
+  // Ghi lại các lần phát audio VieNeu (offscreen).
+  globalThis.__played = [];
+  const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+  chrome.runtime.sendMessage = (m, ...rest) => {
+    if (m?.target === 'offscreen' && m.type === 'play') globalThis.__played.push({ rate: m.rate, at: Date.now() });
+    return send(m, ...rest);
+  };
   // Ghi lại các lần gọi TTS để kiểm tra (vẫn gọi tts thật).
   globalThis.__spoken = [];
   const orig = chrome.tts.speak.bind(chrome.tts);
@@ -80,7 +105,7 @@ await sw.evaluate(async () => {
     setTimeout(() => opts.onEvent?.({ type: 'end' }), Math.min(2500, text.length * 60));
     cb?.();
   };
-});
+}, VIENEU);
 for (const p of await browser.pages()) if (p.url().startsWith('chrome-extension://')) await p.close();
 
 const page = await browser.newPage();
@@ -129,20 +154,46 @@ for (let i = 0; i < 40; i++) {
     return { t: +v.currentTime.toFixed(2), vol: +v.volume.toFixed(2), sub: document.getElementById('rexapf-vietsub-overlay')?.shadowRoot?.querySelector('.sub.on')?.textContent ?? '' };
   });
   volumes.push(v.vol);
-  if (i % 4 === 0) console.log(JSON.stringify({ state: st.state, msg: st.message, tr: st.translated, sp: st.spoken, ...v }));
+  if (i % 4 === 0) console.log(JSON.stringify({ state: st.state, msg: st.message, tr: st.translated, sp: st.spoken, audio: st.audioReady, voice: st.voice, ...v }));
   if (st.spoken >= 4) break;
 }
 
 // Thử tua: seek tới 20s → các câu trước bị bỏ, đọc tiếp câu ở 22s
 await page.evaluate(() => (document.querySelector('video').currentTime = 21.5));
 for (let k=0;k<6;k++){ await new Promise((r) => setTimeout(r, 500)); console.log('after seek', JSON.stringify(await page.evaluate(() => ({ t: document.querySelector('video').currentTime, seekable: document.querySelector('video').seekable.length ? document.querySelector('video').seekable.end(0) : 0, sub: document.getElementById('rexapf-vietsub-overlay')?.shadowRoot?.querySelector('.sub.on')?.textContent ?? '' })))); }
+let fallbackStatus = null;
+if (VIENEU) {
+  // Key sai + xóa cache → phải tự chuyển sang giọng Chrome cho các câu còn lại.
+  await sw.evaluate(async () => {
+    await chrome.storage.local.set({ secrets: { vieneuApiKey: 'vn_sk_bad' } });
+    await caches.delete('vieneu-audio-v1');
+  });
+  await page.evaluate(() => (document.querySelector('video').currentTime = 26.5));
+  for (let k = 0; k < 10; k++) {
+    await new Promise((r) => setTimeout(r, 500));
+    fallbackStatus = await status();
+    if ((await sw.evaluate(() => globalThis.__spoken.length)) > 0) break;
+  }
+  console.log('fallback status:', JSON.stringify(fallbackStatus));
+}
 const spoken = await sw.evaluate(() => globalThis.__spoken);
+const played = await sw.evaluate(() => globalThis.__played);
 const ccAfter = await page.evaluate(() => document.querySelector('.ytp-subtitles-button').getAttribute('aria-pressed'));
 console.log('timedtext hits:', JSON.stringify(timedtextHits));
 console.log('spoken:', JSON.stringify(spoken.map((s) => [s.text, s.rate, s.lang])));
 console.log('LLM calls:', llmCalls, '| min volume:', Math.min(...volumes), '| max volume:', Math.max(...volumes), '| CC restored off:', ccAfter === 'false');
 const texts = spoken.map((s) => s.text);
-const checks = {
+const goodCalls = vieneuCalls.filter((c) => c.auth === 'Bearer vn_sk_test_good');
+console.log('VieNeu calls:', vieneuCalls.length, '| played:', JSON.stringify(played.map((p) => p.rate)));
+const checks = VIENEU ? {
+  'lấy được phụ đề qua URL có PoToken của player': timedtextHits.some((h) => h.pot === 'GOODTOKEN' && h.ok),
+  'gọi VieNeu với giọng Ban Mai, speed 1, mp3 24kHz': goodCalls.length >= 4 && goodCalls.every((c) => c.voice === 'Ban Mai' && c.speed === 1 && c.response_format === 'mp3' && c.sample_rate === 24000),
+  'nội dung gửi VieNeu là bản dịch': goodCalls.some((c) => c.input === 'Đây là câu số 1.'),
+  'phát ≥4 câu bằng audio VieNeu (offscreen), không dùng giọng Chrome khi key đúng': played.length >= 4 && (spoken.length === 0 || spoken[0].at > played[3].at),
+  'không tạo trùng audio (mỗi câu ≤1 lần gọi)': new Set(goodCalls.map((c) => c.input)).size === goodCalls.length,
+  'key sai (401) → tự chuyển giọng Chrome': spoken.length > 0 && /Chrome/.test(fallbackStatus?.voice ?? ''),
+  'giảm tiếng gốc khi đọc (20%) và khôi phục (100%)': Math.min(...volumes) === 0.2 && Math.max(...volumes) === 1,
+} : {
   'lấy được phụ đề qua URL có PoToken của player': timedtextHits.some((h) => h.pot === 'GOODTOKEN' && h.ok),
   'dịch theo lô (1 lần gọi LLM cho 10 câu)': llmCalls === 1,
   'đọc tuần tự câu 1–4 bằng vi-VN': ['1', '2', '3', '4'].every((n, i) => texts[i] === `Đây là câu số ${n}.`) && spoken.every((s) => s.lang === 'vi-VN'),

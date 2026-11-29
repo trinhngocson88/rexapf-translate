@@ -31,8 +31,21 @@
     <label><input type="radio" name="engine" value="youtube" /><span>YouTube (miễn phí)</span></label>
   </div>
 
-  <label for="voiceName">Giọng đọc</label>
-  <select id="voiceName"></select>
+  <label>Nguồn giọng</label>
+  <div class="seg">
+    <label><input type="radio" name="ttsProvider" value="chrome" /><span>Chrome</span></label>
+    <label><input type="radio" name="ttsProvider" value="vieneu" /><span>VieNeu AI</span></label>
+  </div>
+
+  <div id="chromeVoice">
+    <label for="voiceName">Giọng đọc</label>
+    <select id="voiceName"></select>
+  </div>
+  <div id="vieneuVoiceBox" hidden>
+    <label for="vieneuVoice">Giọng VieNeu</label>
+    <select id="vieneuVoice"></select>
+    <div class="hint" id="vnHint"></div>
+  </div>
 
   <label for="rate">Tốc độ đọc <span class="val" id="rateVal"></span></label>
   <input type="range" id="rate" min="0.7" max="1.8" step="0.05" />
