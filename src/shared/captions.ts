@@ -127,3 +127,85 @@ export function findCueIndex(cues: Cue[], t: number): number {
   }
   return lo;
 }
+
+const decodeEntities = (s: string) =>
+  s
+    .replace(/<[^>]+>/g, '')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;|&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&');
+
+const attr = (tag: string, name: string) => tag.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1];
+
+/**
+ * Đọc phụ đề timedtext ở mọi định dạng YouTube có thể trả về: json3, srv3 (`<p t d><s t>`),
+ * srv1 (`<text start dur>`). Trả null nếu không có câu nào.
+ */
+export function parseTimedtext(text: string): Json3 | null {
+  const t = text.trim();
+  if (!t) return null;
+  if (t.startsWith('{')) {
+    try {
+      const j = JSON.parse(t);
+      return Array.isArray(j?.events) && j.events.some((e: any) => e?.segs) ? (j as Json3) : null;
+    } catch {
+      return null;
+    }
+  }
+  const events: NonNullable<Json3['events']> = [];
+  // srv3
+  for (const m of t.matchAll(/<p\b([^>]*)>([\s\S]*?)<\/p>/g)) {
+    const start = Number(attr(m[1]!, 't'));
+    if (!Number.isFinite(start)) continue;
+    const dur = Number(attr(m[1]!, 'd') ?? 0);
+    const inner = m[2]!;
+    const segs: Array<{ utf8: string; tOffsetMs?: number }> = [];
+    for (const s of inner.matchAll(/<s\b([^>]*)>([\s\S]*?)<\/s>/g)) {
+      const off = Number(attr(s[1]!, 't'));
+      segs.push({ utf8: decodeEntities(s[2]!), ...(Number.isFinite(off) ? { tOffsetMs: off } : {}) });
+    }
+    if (!segs.length) segs.push({ utf8: decodeEntities(inner) });
+    if (segs.some((s) => s.utf8.trim())) events.push({ tStartMs: start, dDurationMs: dur, segs });
+  }
+  // srv1
+  if (!events.length)
+    for (const m of t.matchAll(/<text\b([^>]*)>([\s\S]*?)<\/text>/g)) {
+      const start = Number(attr(m[1]!, 'start'));
+      if (!Number.isFinite(start)) continue;
+      const utf8 = decodeEntities(decodeEntities(m[2]!)); // srv1 hay mã hóa 2 lần (&amp;#39;)
+      if (utf8.trim())
+        events.push({ tStartMs: Math.round(start * 1000), dDurationMs: Math.round(Number(attr(m[1]!, 'dur') ?? 0) * 1000), segs: [{ utf8 }] });
+    }
+  return events.length ? { events } : null;
+}
+
+/**
+ * Chuyển kết quả /youtubei/v1/get_transcript (bảng "Hiện bản chép lời") thành Json3.
+ * Duyệt sâu tìm mọi transcriptSegmentRenderer nên chịu được thay đổi cấu trúc lồng nhau.
+ */
+export function transcriptToJson3(resp: unknown): Json3 | null {
+  const events: NonNullable<Json3['events']> = [];
+  const stack: unknown[] = [resp];
+  let guard = 0;
+  while (stack.length && guard++ < 200000) {
+    const o = stack.pop();
+    if (!o || typeof o !== 'object') continue;
+    const seg = (o as any).transcriptSegmentRenderer;
+    if (seg) {
+      const start = Number(seg.startMs);
+      const end = Number(seg.endMs);
+      const text = (seg.snippet?.runs ?? []).map((r: any) => r?.text ?? '').join('') || seg.snippet?.simpleText || '';
+      if (Number.isFinite(start) && text.trim())
+        events.push({ tStartMs: start, dDurationMs: Number.isFinite(end) ? Math.max(0, end - start) : 0, segs: [{ utf8: text }] });
+      continue;
+    }
+    for (const v of Array.isArray(o) ? o : Object.values(o)) if (v && typeof v === 'object') stack.push(v);
+  }
+  events.sort((a, b) => a.tStartMs! - b.tStartMs!);
+  return events.length ? { events } : null;
+}

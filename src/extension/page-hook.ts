@@ -5,6 +5,7 @@
  *   (có tham số pot/proof-of-origin mà YouTube bắt buộc với nhiều video).
  * - Tải phụ đề json3 theo yêu cầu của content script.
  */
+import { parseTimedtext, transcriptToJson3 } from '../shared/captions.ts';
 import { BRIDGE, type BridgeEnvelope, type CaptionTrackInfo, type HookRequest, type HookResponse, type PlayerInfo } from '../shared/bridge.ts';
 
 type AnyPlayer = HTMLElement & Record<string, any>;
@@ -41,9 +42,9 @@ function noteBody(url: string, text: string) {
   try {
     const u = new URL(url, location.origin);
     if (!u.pathname.includes('/api/timedtext') || !text.trim()) return;
-    if (u.searchParams.get('fmt') !== 'json3') return;
-    const j = JSON.parse(text);
-    if (!Array.isArray(j?.events) || !j.events.length) return;
+    // Player có thể dùng json3, srv3 hoặc srv1 tùy thử nghiệm của YouTube → nhận mọi định dạng.
+    const j = parseTimedtext(text);
+    if (!j) return;
     capturedBodies.set(bodyKey(u.searchParams.get('v') ?? '', u.searchParams.get('lang') ?? '', u.searchParams.get('tlang') ?? ''), j);
   } catch {
     /* bỏ qua */
@@ -76,6 +77,7 @@ XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, method: string, 
       this.addEventListener('load', () => {
         try {
           if (this.responseType === '' || this.responseType === 'text') noteBody(s, this.responseText);
+          else if (this.responseType === 'arraybuffer' && this.response) noteBody(s, new TextDecoder().decode(this.response));
         } catch {
           /* bỏ qua */
         }
@@ -136,11 +138,78 @@ function buildUrl(base: string, languageCode: string, tlang?: string, track?: { 
 async function tryFetchJson(url: string): Promise<unknown | null> {
   const res = await origFetch(url, { credentials: 'include' });
   if (!res.ok) return null;
-  const text = await res.text();
-  if (!text.trim()) return null;
+  return parseTimedtext(await res.text());
+}
+
+/** Đổi định dạng của một URL timedtext (giữ nguyên pot và các tham số khác). */
+function withFmt(url: string, fmt: string | null): string {
+  const u = new URL(url, location.origin);
+  if (fmt) u.searchParams.set('fmt', fmt);
+  else u.searchParams.delete('fmt');
+  return u.toString();
+}
+
+// ---------- Dự phòng: bảng "Hiện bản chép lời" (youtubei get_transcript) ----------
+function findTranscriptParams(root: unknown): string | null {
+  const stack: unknown[] = [root];
+  let guard = 0;
+  while (stack.length && guard++ < 300000) {
+    const o = stack.pop();
+    if (!o || typeof o !== 'object') continue;
+    const ep = (o as any).getTranscriptEndpoint;
+    if (ep?.params) return String(ep.params);
+    for (const v of Array.isArray(o) ? o : Object.values(o)) if (v && typeof v === 'object') stack.push(v);
+  }
+  return null;
+}
+
+function watchData(videoId: string): unknown[] {
+  const out: unknown[] = [];
+  const flexy = document.querySelector('ytd-watch-flexy') as any;
+  for (const d of [flexy?.data, flexy?.__data?.data, (window as any).ytInitialData]) {
+    if (!d) continue;
+    const vid = d?.currentVideoEndpoint?.watchEndpoint?.videoId;
+    if (!vid || vid === videoId) out.push(d);
+  }
+  return out;
+}
+
+async function sapisidHash(): Promise<string | null> {
+  const sid = document.cookie.match(/(?:^|;\s*)(?:__Secure-3PAPISID|SAPISID)=([^;]+)/)?.[1];
+  if (!sid || !crypto?.subtle) return null;
+  const ts = Math.floor(Date.now() / 1000);
+  const buf = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(`${ts} ${sid} ${location.origin}`));
+  const hex = [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return `SAPISIDHASH ${ts}_${hex}`;
+}
+
+async function loadTranscript(videoId: string): Promise<unknown | null> {
+  const params = watchData(videoId).map(findTranscriptParams).find(Boolean);
+  const cfg = (window as any).ytcfg;
+  const context = cfg?.get?.('INNERTUBE_CONTEXT');
+  if (!params || !context) return null;
+  const key = cfg.get('INNERTUBE_API_KEY');
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    'x-youtube-client-name': String(cfg.get('INNERTUBE_CONTEXT_CLIENT_NAME') ?? 1),
+    'x-youtube-client-version': String(cfg.get('INNERTUBE_CONTEXT_CLIENT_VERSION') ?? context?.client?.clientVersion ?? ''),
+  };
+  const auth = await sapisidHash();
+  if (auth) {
+    headers.authorization = auth;
+    headers['x-origin'] = location.origin;
+    const sess = cfg.get('SESSION_INDEX');
+    if (sess != null) headers['x-goog-authuser'] = String(sess);
+  }
   try {
-    const j = JSON.parse(text);
-    return j && Array.isArray(j.events) ? j : null;
+    const res = await origFetch(`/youtubei/v1/get_transcript?prettyPrint=false${key ? `&key=${key}` : ''}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: JSON.stringify({ context, params }),
+    });
+    if (!res.ok) return null;
+    return transcriptToJson3(await res.json());
   } catch {
     return null;
   }
@@ -215,13 +284,23 @@ async function loadCaptions(req: Extract<HookRequest, { kind: 'captions' }>): Pr
   if (captured) {
     const j = (await tryUrl(captured)) ?? (await tryUrl(captured, 'asr')) ?? (await tryUrl(captured, ''));
     if (j) return ok(j);
+    // Nguyên văn URL player đã dùng (đúng fmt + pot), rồi srv3.
+    for (const u of [captured, withFmt(captured, 'srv3')]) {
+      const k = await tryFetchJson(u).catch(() => null);
+      if (k) return ok(k);
+    }
   }
   await sleep(800);
   if (fromPlayer()) return ok(fromPlayer());
+  // 4) Bản chép lời (chỉ dùng được khi không cần YouTube dịch: transcript là ngôn ngữ gốc).
+  if (!req.tlang) {
+    const t = await loadTranscript(req.videoId);
+    if (t) return ok(t);
+  }
   return {
     kind: 'captions',
     ok: false,
-    error: captured ? 'YouTube trả phụ đề rỗng (bị chặn PoToken/giới hạn truy cập)' : 'Không kích hoạt được phụ đề trên player',
+    error: captured ? 'YouTube không trả nội dung phụ đề (đã thử timedtext json3/srv3 và bản chép lời)' : 'Không kích hoạt được phụ đề trên player',
   };
 }
 

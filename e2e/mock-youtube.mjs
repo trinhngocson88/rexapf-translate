@@ -20,6 +20,9 @@ const wav = (seconds) => {
 };
 const WAV = wav(60);
 const REQUIRE_POT = process.env.POT !== '0';
+// CAPS=srv3: player tải phụ đề dạng srv3 (XML). CAPS=transcript: timedtext luôn rỗng, chỉ có bản chép lời.
+const CAPS = process.env.CAPS ?? 'json3';
+let transcriptCalls = 0;
 
 // Phụ đề ASR giả: 10 câu, mỗi câu 3s
 const events = [];
@@ -27,6 +30,12 @@ for (let i = 0; i < 10; i++) {
   events.push({ tStartMs: 1000 + i * 3000, dDurationMs: 2800, segs: [{ utf8: `This is sentence` }, { utf8: ` number ${i + 1}.`, tOffsetMs: 800 }] });
 }
 const captionJson = JSON.stringify({ events });
+const captionSrv3 = `<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><body>${events
+  .map((e) => `<p t="${e.tStartMs}" d="${e.dDurationMs}" w="1"><s ac="0">This is sentence</s><s t="800" ac="0"> number ${e.segs[1].utf8.match(/\d+/)[0]}.</s></p>`)
+  .join('')}</body></timedtext>`;
+const transcriptResp = { actions: [{ updateEngagementPanelAction: { content: { transcriptRenderer: { content: { transcriptSearchPanelRenderer: { body: {
+  transcriptSegmentListRenderer: { initialSegments: events.map((e, i) => ({ transcriptSegmentRenderer: { startMs: String(e.tStartMs), endMs: String(e.tStartMs + e.dDurationMs), snippet: { runs: [{ text: `This is sentence number ${i + 1}.` }] } } })) },
+} } } } } } }] };
 
 const html = (vid) => `<!doctype html><html><head><title>Mock - YouTube</title></head><body>
 <div id="movie_player" style="position:relative;width:854px;height:480px;background:#000">
@@ -44,8 +53,10 @@ const html = (vid) => `<!doctype html><html><head><title>Mock - YouTube</title><
   btn.addEventListener('click', () => {
     const on = btn.getAttribute('aria-pressed') !== 'true';
     btn.setAttribute('aria-pressed', String(on));
-    if (on) fetch('/api/timedtext?v='+VID+'&caps=asr&signature=x&lang=en&kind=asr&pot=GOODTOKEN&fmt=json3').then(r=>r.text()).then(t=>console.log('player got captions', t.length));
+    if (on) fetch('/api/timedtext?v='+VID+'&caps=asr&signature=x&lang=en&kind=asr&pot=GOODTOKEN&fmt=${CAPS === 'srv3' ? 'srv3' : 'json3'}').then(r=>r.text()).then(t=>console.log('player got captions', t.length));
   });
+  window.ytcfg = { d: { INNERTUBE_CONTEXT: { client: { clientName: 'WEB', clientVersion: '2.2025' } }, INNERTUBE_API_KEY: 'AIzaMOCK', INNERTUBE_CONTEXT_CLIENT_NAME: 1 }, get(k) { return this.d[k]; } };
+  window.ytInitialData = { currentVideoEndpoint: { watchEndpoint: { videoId: VID } }, engagementPanels: [{ engagementPanelSectionListRenderer: { content: { continuationItemRenderer: { continuationEndpoint: { getTranscriptEndpoint: { params: 'TRANSCRIPT_PARAMS' } } } } } }] };
   const v = document.querySelector('video'); v.play().catch(e=>console.log('play err', e.message));
 </script></body></html>`;
 
@@ -140,9 +151,17 @@ page.on('request', (r) => {
     return r.respond({ status: 200, headers: { 'accept-ranges': 'bytes' }, contentType: 'audio/wav', body: WAV });
   }
   if (u.pathname === '/api/timedtext') {
-    const ok = !REQUIRE_POT || u.searchParams.get('pot') === 'GOODTOKEN';
+    const ok = CAPS !== 'transcript' && (!REQUIRE_POT || u.searchParams.get('pot') === 'GOODTOKEN');
     timedtextHits.push({ pot: u.searchParams.get('pot'), fmt: u.searchParams.get('fmt'), ok });
+    // srv3: chỉ trả nội dung khi đúng fmt=srv3 (json3 rỗng) — như video thật đang gặp.
+    if (CAPS === 'srv3') return r.respond({ status: 200, contentType: 'text/xml', body: ok && u.searchParams.get('fmt') === 'srv3' ? captionSrv3 : '' });
     return r.respond({ status: 200, contentType: 'application/json', body: ok ? captionJson : '' });
+  }
+  if (u.pathname === '/youtubei/v1/get_transcript') {
+    transcriptCalls++;
+    const b = JSON.parse(r.postData() || '{}');
+    const ok = b.params === 'TRANSCRIPT_PARAMS' && b.context?.client?.clientName === 'WEB';
+    return r.respond({ status: ok ? 200 : 400, contentType: 'application/json', body: JSON.stringify(ok ? transcriptResp : { error: 'bad' }) });
   }
   return r.respond({ status: 404, body: '' });
 });
@@ -221,7 +240,9 @@ const checks = REXAPF ? {
   'key sai (401) → tự chuyển giọng Chrome': spoken.length > 0 && /Chrome/.test(fallbackStatus?.voice ?? ''),
   'giảm tiếng gốc khi đọc (20%) và khôi phục (100%)': Math.min(...volumes) === 0.2 && Math.max(...volumes) === 1,
 } : {
-  'lấy được phụ đề qua URL có PoToken của player': timedtextHits.some((h) => h.pot === 'GOODTOKEN' && h.ok),
+  ...(CAPS === 'transcript'
+    ? { 'timedtext rỗng → lấy bản chép lời (get_transcript)': transcriptCalls >= 1 }
+    : { [`lấy được phụ đề ${CAPS} qua URL có PoToken của player`]: timedtextHits.some((h) => h.pot === 'GOODTOKEN' && h.ok) }),
   'dịch theo lô (1 lần gọi LLM cho 10 câu)': llmCalls === 1,
   'đọc tuần tự câu 1–4 bằng vi-VN': ['1', '2', '3', '4'].every((n, i) => texts[i] === `Đây là câu số ${n}.`) && spoken.every((s) => s.lang === 'vi-VN'),
   'sau khi tua tới 21.5s đọc câu 8, bỏ câu 5–7': texts[4] === 'Đây là câu số 8.' && !texts.some((t) => /số [567]\./.test(t)),
