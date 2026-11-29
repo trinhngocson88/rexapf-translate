@@ -43,11 +43,14 @@
     <div class="field">
       <div class="lbl">Giọng đọc</div>
       <div class="seg" id="ttsProvider">
-        <button data-value="chrome">Chrome<small>Miễn phí</small></button>
-        <button data-value="vieneu">VieNeu AI<small>Tự nhiên</small></button>
+        <button data-value="chrome">Chrome<small>Trên máy</small></button>
+        <button data-value="rexapf">RexAPF<small>Đa ngôn ngữ</small></button>
+        <button data-value="vieneu">VieNeu<small>Giọng Việt</small></button>
       </div>
       <div id="voiceName" aria-label="Giọng Chrome"></div>
+      <div id="rexapfVoice" aria-label="Giọng RexAPF"></div>
       <div id="vieneuVoice" aria-label="Giọng VieNeu"></div>
+      <div class="notice" id="rxNotice" hidden><span>Chưa có API key RexAPF — đang dùng giọng Chrome.</span><a href="#" id="rxSetup">Nhập key</a></div>
       <div class="notice" id="vnNotice" hidden><span>Chưa có API key VieNeu — đang dùng giọng Chrome.</span><a href="#" id="vnSetup">Nhập key</a></div>
     </div>
 

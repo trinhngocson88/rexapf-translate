@@ -24,6 +24,7 @@
     .section > .sh { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
     .section > .sh b { font-size: var(--fs-lg); }
     .cards2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .cards3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
     .pcard { border: 1.5px solid var(--color-border); border-radius: var(--r-lg); padding: 14px 40px 14px 14px; display: flex; gap: 12px; position: relative; cursor: pointer; text-align: left; background: var(--color-bg); font: inherit; color: inherit; }
     .pcard:hover { border-color: var(--color-border-strong); }
     .pcard:focus-visible { outline: none; box-shadow: var(--focus-ring); }
@@ -66,7 +67,7 @@
       .side .brand, .side .ver { display: none; }
       .main { padding: 20px; }
       .savebar { margin: auto -20px 0; padding: 12px 20px; }
-      .cards2, .grid2 { grid-template-columns: 1fr; }
+      .cards2, .cards3, .grid2 { grid-template-columns: 1fr; }
       .voicegrid { grid-template-columns: 1fr 1fr; }
     }
   </style>
@@ -115,10 +116,28 @@
 
     <!-- ============ GIỌNG ĐỌC ============ -->
     <section class="view" id="v-voice">
-      <header><h2>Giọng đọc</h2><p>Chọn nguồn giọng thuyết minh. Khi VieNeu lỗi, hệ thống tự chuyển sang giọng Chrome.</p></header>
-      <div class="cards2" id="ttsProvider" role="radiogroup">
+      <header><h2>Giọng đọc</h2><p>Chọn nguồn giọng thuyết minh. Khi giọng AI lỗi, hệ thống tự chuyển sang giọng Chrome.</p></header>
+      <div class="cards3" id="ttsProvider" role="radiogroup">
         <button class="pcard" data-value="chrome" role="radio"><span class="ic" data-icon="chrome"></span><span><b>Giọng Chrome</b><small>Miễn phí, có sẵn trên máy. Chất lượng tùy hệ điều hành.</small></span><span class="radio"></span></button>
-        <button class="pcard" data-value="vieneu" role="radio"><span class="ic" data-icon="wave"></span><span><b>VieNeu AI<span class="badge-ai">AI</span></b><small>700+ giọng Việt tự nhiên, dùng API key của bạn.</small></span><span class="radio"></span></button>
+        <button class="pcard" data-value="rexapf" role="radio"><span class="ic" data-logo></span><span><b>RexAPF Voice<span class="badge-ai">AI</span></b><small>Giọng neural tự nhiên cho cả 12 ngôn ngữ, dùng API key RexAPF.</small></span><span class="radio"></span></button>
+        <button class="pcard" data-value="vieneu" role="radio"><span class="ic" data-icon="wave"></span><span><b>VieNeu AI<span class="badge-ai">AI</span></b><small>700+ giọng Việt, dùng API key VieNeu của bạn.</small></span><span class="radio"></span></button>
+      </div>
+      <div class="section" data-tts="rexapf">
+        <div class="sh"><b>Kết nối RexAPF</b><a href="https://rexapf.com/api-gateway/dashboard/keys" target="_blank" rel="noopener">Tạo API key ↗</a></div>
+        <div class="grid2">
+          <div class="field"><label class="lbl" for="rexapfApiKey">API key</label>
+            <div class="input"><span data-icon="key"></span><input type="password" id="rexapfApiKey" placeholder="sk_9r_…" autocomplete="off" /><span class="state" id="rxState"></span><button class="btn subtle sm" type="button" data-reveal="rexapfApiKey">Hiện</button></div></div>
+          <div class="field"><label class="lbl" for="rexapfBaseUrl">Máy chủ</label>
+            <div class="input"><span data-icon="server"></span><input type="url" id="rexapfBaseUrl" placeholder="https://rexapf.com" /></div></div>
+        </div>
+        <div class="hint">Cùng engine giọng với tính năng “Trò chuyện” của RexAPF. Key chỉ lưu trên máy này; câu đã tạo được lưu lại nên xem lại không gọi máy chủ.</div>
+        <div style="display:flex;gap:8px;align-items:center"><button class="btn ghost" id="rxCheck" type="button" data-icon="plug">Kiểm tra key</button><span class="inline-msg hint" id="rxInfo"></span></div>
+      </div>
+      <div class="section" data-tts="rexapf">
+        <div class="sh"><b>Giọng cho ngôn ngữ đích <span class="val muted" id="rxLang"></span></b>
+          <div class="chips" id="rxChips"></div></div>
+        <div class="voicegrid" id="rxGrid" role="radiogroup" aria-label="Giọng RexAPF"></div>
+        <div class="hint">Đổi ngôn ngữ thuyết minh thì giọng tự chuyển về mặc định của ngôn ngữ đó.</div>
       </div>
 
       <div class="section" data-tts="vieneu">
@@ -176,7 +195,7 @@
     <section class="view" id="v-advanced">
       <header><h2>Nâng cao</h2><p>Bộ nhớ đệm và dữ liệu cục bộ.</p></header>
       <div class="section">
-        <div class="line"><div class="l"><b>Xóa bộ nhớ đệm giọng VieNeu</b><small>Audio đã tạo được lưu để xem lại không tốn token. Xóa nếu muốn giải phóng dung lượng.</small></div>
+        <div class="line"><div class="l"><b>Xóa bộ nhớ đệm giọng AI</b><small>Audio RexAPF / VieNeu đã tạo được lưu để xem lại không tốn token. Xóa nếu muốn giải phóng dung lượng.</small></div>
           <button class="btn ghost" id="clearCache" type="button">Xóa</button></div>
         <div class="inline-msg" id="cacheMsg"></div>
       </div>
@@ -187,7 +206,7 @@
       <header><h2>Giới thiệu</h2></header>
       <div class="section">
         <div class="brand"><span class="logo" data-logo style="width:44px;height:44px;border-radius:12px"></span><div><div class="name" style="font-size:18px">RexAPF <span>Translate</span></div><div class="tag" id="ver2"></div></div></div>
-        <p>Thuyết minh video YouTube sang ngôn ngữ bạn chọn: lấy phụ đề của video, dịch bằng AI và đọc bằng giọng Chrome hoặc VieNeu AI, tự giảm tiếng gốc khi đang đọc.</p>
+        <p>Thuyết minh video YouTube sang ngôn ngữ bạn chọn: lấy phụ đề của video, dịch bằng AI và đọc bằng giọng Chrome, RexAPF Voice hoặc VieNeu AI, tự giảm tiếng gốc khi đang đọc.</p>
         <dl class="kv"><dt>Phím tắt</dt><dd>Bật/tắt nhanh trong popup của extension</dd><dt>Dữ liệu</dt><dd>API key chỉ lưu trên máy này (chrome.storage.local)</dd></dl>
       </div>
     </section>

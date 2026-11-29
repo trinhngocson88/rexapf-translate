@@ -13,7 +13,9 @@ export interface Chunk {
 }
 
 export type Engine = 'llm' | 'youtube';
-export type TtsProvider = 'chrome' | 'vieneu';
+export type TtsProvider = 'chrome' | 'rexapf' | 'vieneu';
+/** Nguồn giọng AI tạo file audio (phát qua offscreen). */
+export type AiTtsProvider = Exclude<TtsProvider, 'chrome'>;
 export type Mode = 'direct' | 'server';
 
 /** Cài đặt đồng bộ (chrome.storage.sync) — không chứa bí mật. */
@@ -36,6 +38,8 @@ export interface Settings {
   ttsProvider: TtsProvider; // nguồn giọng đọc
   vieneuVoice: string; // id giọng VieNeu (GET /v1/voices)
   vieneuBaseUrl: string;
+  rexapfVoice: string; // id giọng edge-tts, '' = tự chọn theo ngôn ngữ đích
+  rexapfBaseUrl: string;
 }
 
 /** Bí mật lưu riêng trong chrome.storage.local. */
@@ -43,6 +47,7 @@ export interface Secrets {
   llmApiKey: string;
   licenseKey: string;
   vieneuApiKey: string;
+  rexapfApiKey: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -64,9 +69,11 @@ export const DEFAULT_SETTINGS: Settings = {
   ttsProvider: 'chrome',
   vieneuVoice: 'Ban Mai',
   vieneuBaseUrl: 'https://api.vieneu.io/api/v1',
+  rexapfVoice: '',
+  rexapfBaseUrl: 'https://rexapf.com',
 };
 
-export const DEFAULT_SECRETS: Secrets = { llmApiKey: '', licenseKey: '', vieneuApiKey: '' };
+export const DEFAULT_SECRETS: Secrets = { llmApiKey: '', licenseKey: '', vieneuApiKey: '', rexapfApiKey: '' };
 
 export interface TranslateItem {
   text: string;
@@ -109,12 +116,13 @@ export type BgMessage =
       volume: number;
     }
   | { type: 'tts.stop' }
-  | { type: 'vieneu.synth'; text: string; voice?: string }
+  | { type: 'ai.synth'; provider: AiTtsProvider; text: string; voice?: string }
+  | { type: 'ai.preview'; provider: AiTtsProvider; text: string; voice: string; rate: number; volume: number }
+  | { type: 'rexapf.check' }
   | { type: 'audio.play'; url: string; rate: number; volume: number }
   | { type: 'audio.stop' }
   | { type: 'vieneu.voices'; refresh?: boolean }
   | { type: 'vieneu.account' }
-  | { type: 'vieneu.preview'; text: string; voice: string; rate: number; volume: number }
   | { type: 'vieneu.clearCache' }
   | { type: 'testConnection' }
   | { type: 'account' };

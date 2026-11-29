@@ -4,7 +4,8 @@
  */
 import { getSecrets, getSettings } from '../shared/storage.ts';
 import { translateRobust } from '../shared/translate.ts';
-import type { BgMessage, SynthResult, TranslateRequest, TranslateResult, TtsResult, Usage, VieneuVoice } from '../shared/types.ts';
+import { mapRexapfError, resolveRexVoice, rexapfSpeechBody, rexapfSpeechUrl } from '../shared/rexapf.ts';
+import type { AiTtsProvider, BgMessage, SynthResult, TranslateRequest, TranslateResult, TtsResult, Usage, VieneuVoice } from '../shared/types.ts';
 import { audioCacheKey, cleanForTts, mapVieneuError, speechBody, VIENEU_ORIGIN } from '../shared/vieneu.ts';
 import { AUDIO_CACHE, MAX_AUDIO_ENTRIES } from './audio-cache.ts';
 
@@ -88,7 +89,7 @@ async function account(): Promise<unknown> {
   return { ok: true, ...json };
 }
 
-// ================= VieNeu TTS (khách tự nhập key) =================
+// ================= Giọng AI: RexAPF Voice / VieNeu =================
 
 const vieneuBase = async () => (await getSettings()).vieneuBaseUrl.replace(/\/+$/, '');
 
@@ -104,7 +105,7 @@ async function ensureOffscreen() {
   const ctx = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT], documentUrls: [url] });
   if (ctx.length) return;
   creatingOffscreen ??= chrome.offscreen
-    .createDocument({ url, reasons: [chrome.offscreen.Reason.AUDIO_PLAYBACK], justification: 'Phát giọng thuyết minh VieNeu' })
+    .createDocument({ url, reasons: [chrome.offscreen.Reason.AUDIO_PLAYBACK], justification: 'Phát giọng thuyết minh AI (RexAPF / VieNeu)' })
     .finally(() => (creatingOffscreen = null));
   await creatingOffscreen;
 }
@@ -134,13 +135,40 @@ async function measure(key: string): Promise<number | null> {
   return r.duration;
 }
 
-async function synthOnce(text: string, voice: string): Promise<SynthResult> {
+interface SynthRequest {
+  url: string;
+  headers: Record<string, string>;
+  body: unknown;
+  label: string;
+  mapError: (status: number, body: string, retryAfter: string | null) => Extract<SynthResult, { ok: false }>;
+}
+
+/** Chuẩn bị yêu cầu tạo audio cho từng nguồn giọng; trả SynthResult khi thiếu cấu hình. */
+async function prepare(provider: AiTtsProvider, text: string, voice: string): Promise<SynthRequest | SynthResult> {
+  const [settings, secrets] = await Promise.all([getSettings(), getSecrets()]);
+  if (provider === 'rexapf') {
+    if (!secrets.rexapfApiKey) return { ok: false, fatal: true, error: 'Chưa nhập API key RexAPF (Cài đặt → Giọng đọc)' };
+    const url = rexapfSpeechUrl(settings.rexapfBaseUrl);
+    return {
+      url,
+      headers: { authorization: `Bearer ${secrets.rexapfApiKey}`, 'content-type': 'application/json' },
+      body: rexapfSpeechBody(text, voice),
+      label: 'RexAPF',
+      mapError: mapRexapfError,
+    };
+  }
   const headers = await vieneuHeaders();
   if (!headers) return { ok: false, fatal: true, error: 'Chưa nhập API key VieNeu (Cài đặt → Giọng đọc)' };
   const base = await vieneuBase();
   if (base.startsWith('https://api.vieneu.io') && !(await chrome.permissions.contains({ origins: [VIENEU_ORIGIN] })))
     return { ok: false, fatal: true, error: 'Chưa cấp quyền truy cập api.vieneu.io (mở Cài đặt → Lưu)' };
-  const key = await audioCacheKey(voice, text);
+  return { url: `${base}/audio/speech`, headers, body: speechBody(text, voice), label: 'VieNeu', mapError: mapVieneuError };
+}
+
+async function synthOnce(provider: AiTtsProvider, text: string, voice: string): Promise<SynthResult> {
+  const req = await prepare(provider, text, voice);
+  if ('ok' in req) return req;
+  const key = await audioCacheKey(voice, text, provider === 'rexapf' ? 'edge' : 'v4');
   const cache = await caches.open(AUDIO_CACHE);
   if (await cache.match(key)) {
     const duration = await measure(key);
@@ -149,19 +177,20 @@ async function synthOnce(text: string, voice: string): Promise<SynthResult> {
   }
   let res: Response;
   try {
-    res = await fetch(`${base}/audio/speech`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(speechBody(text, voice)),
-      signal: AbortSignal.timeout(30000),
-    });
+    res = await fetch(req.url, { method: 'POST', headers: req.headers, body: JSON.stringify(req.body), signal: AbortSignal.timeout(30000) });
   } catch (e: any) {
-    return { ok: false, fatal: false, error: `Không kết nối được VieNeu: ${e?.message ?? e}` };
+    // Lỗi mạng/CORS: nếu chưa cấp quyền host thì gần như chắc là do thiếu quyền → báo rõ, không thử lại mãi.
+    const host = new URL(req.url);
+    if (e?.name !== 'TimeoutError' && !(await chrome.permissions.contains({ origins: [`${host.origin}/*`] }).catch(() => true)))
+      return { ok: false, fatal: true, error: `Chưa cấp quyền truy cập ${host.host} (mở Cài đặt → Lưu)` };
+    return { ok: false, fatal: false, error: `Không kết nối được ${req.label}: ${e?.message ?? e}` };
   }
-  if (!res.ok) return mapVieneuError(res.status, await res.text().catch(() => ''), res.headers.get('retry-after'));
+  if (!res.ok) return req.mapError(res.status, await res.text().catch(() => ''), res.headers.get('retry-after'));
+  const type = res.headers.get('content-type') ?? 'audio/mpeg';
+  if (/json|text\/html/i.test(type)) return { ok: false, fatal: false, error: `${req.label} không trả về audio` };
   const blob = await res.blob();
-  if (blob.size < 200) return { ok: false, fatal: false, error: 'VieNeu trả audio rỗng' };
-  await cache.put(key, new Response(blob, { headers: { 'content-type': res.headers.get('content-type') ?? 'audio/mpeg' } }));
+  if (blob.size < 200) return { ok: false, fatal: false, error: `${req.label} trả audio rỗng` };
+  await cache.put(key, new Response(blob, { headers: { 'content-type': type } }));
   if (++cacheWrites % 50 === 0) void trimAudioCache();
   const duration = await measure(key);
   if (!duration) return { ok: false, fatal: false, error: 'Không đọc được thời lượng audio' };
@@ -169,17 +198,27 @@ async function synthOnce(text: string, voice: string): Promise<SynthResult> {
 }
 
 /** Tạo (hoặc lấy từ cache) audio cho một câu. Gộp các yêu cầu trùng đang chạy. */
-async function synth(rawText: string, voiceOverride?: string): Promise<SynthResult> {
+async function synth(provider: AiTtsProvider, rawText: string, voiceOverride?: string): Promise<SynthResult> {
   const text = cleanForTts(rawText);
   if (!text) return { ok: false, fatal: false, error: 'Câu rỗng' };
-  const voice = voiceOverride || (await getSettings()).vieneuVoice || 'Ban Mai';
-  const id = `${voice}|${text}`;
+  const st = await getSettings();
+  const voice =
+    provider === 'rexapf' ? resolveRexVoice(voiceOverride || st.rexapfVoice, st.targetLang) : voiceOverride || st.vieneuVoice || 'Ban Mai';
+  const id = `${provider}|${voice}|${text}`;
   let p = inflight.get(id);
   if (!p) {
-    p = synthOnce(text, voice).finally(() => inflight.delete(id));
+    p = synthOnce(provider, text, voice).finally(() => inflight.delete(id));
     inflight.set(id, p);
   }
   return p;
+}
+
+/** Kiểm tra API key RexAPF bằng một câu rất ngắn (được lưu cache nên lần sau không gọi lại). */
+async function rexapfCheck(): Promise<{ ok: boolean; error?: string; voice?: string }> {
+  const st = await getSettings();
+  const voice = resolveRexVoice(st.rexapfVoice, st.targetLang);
+  const r = await synth('rexapf', 'OK', voice);
+  return r.ok ? { ok: true, voice } : { ok: false, error: r.error };
 }
 
 let playSeq = 0;
@@ -237,8 +276,10 @@ chrome.runtime.onMessage.addListener((msg: BgMessage & { target?: string }, _sen
   if (msg?.target === 'offscreen') return false; // dành cho offscreen document
   const run = async () => {
     switch (msg.type) {
-      case 'vieneu.synth':
-        return synth(msg.text, msg.voice);
+      case 'ai.synth':
+        return synth(msg.provider, msg.text, msg.voice);
+      case 'rexapf.check':
+        return rexapfCheck();
       case 'audio.play':
         return playAudio(msg.url, msg.rate, msg.volume);
       case 'audio.stop':
@@ -248,8 +289,8 @@ chrome.runtime.onMessage.addListener((msg: BgMessage & { target?: string }, _sen
         return listVoices(msg.refresh);
       case 'vieneu.account':
         return vieneuAccount().catch((e) => ({ ok: false, error: String(e?.message ?? e) }));
-      case 'vieneu.preview': {
-        const r = await synth(msg.text, msg.voice);
+      case 'ai.preview': {
+        const r = await synth(msg.provider, msg.text, msg.voice);
         if (!r.ok) return r;
         const p = await playAudio(r.url, msg.rate, msg.volume);
         return { ...p, cached: r.cached, duration: r.duration };

@@ -3,7 +3,7 @@
   "name": "RexAPF Translate – Thuyết minh video bằng AI",
   "short_name": "RexAPF Translate",
   "version": "0.1.0",
-  "description": "Thuyết minh video YouTube sang Tiếng Việt và nhiều ngôn ngữ khác: AI dịch phụ đề + giọng đọc tự nhiên (Chrome hoặc VieNeu AI), khớp theo thời gian video.",
+  "description": "Thuyết minh video YouTube sang Tiếng Việt và nhiều ngôn ngữ khác: AI dịch phụ đề + giọng đọc tự nhiên (Chrome, RexAPF Voice hoặc VieNeu AI), khớp theo thời gian video.",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/16.png",

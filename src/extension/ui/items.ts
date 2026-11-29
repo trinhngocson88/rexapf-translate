@@ -1,5 +1,6 @@
-/** Chuyển dữ liệu (ngôn ngữ, giọng VieNeu, giọng Chrome) thành mục cho Select. */
+/** Chuyển dữ liệu (ngôn ngữ, giọng RexAPF/VieNeu/Chrome) thành mục cho Select. */
 import { LANGUAGES, baseLang, getLanguage } from '../../shared/languages.ts';
+import { resolveRexVoice, rexVoiceName, rexVoicesFor } from '../../shared/rexapf.ts';
 import type { VieneuVoice } from '../../shared/types.ts';
 import { ICON, esc, initials } from './icons.ts';
 import type { SelectChip, SelectItem } from './select.ts';
@@ -102,6 +103,28 @@ export async function chromeVoiceItems(targetLang: string): Promise<SelectItem[]
       label: v.voiceName ?? '',
       sub: [v.lang, v.remote ? 'online' : 'trên máy'].filter(Boolean).join(' · '),
       lead: voiceAvatar(v.voiceName ?? '?'),
+    })),
+  ];
+}
+
+/** Giọng RexAPF Voice cho ngôn ngữ đích ('' = tự chọn giọng mặc định). */
+export function rexapfItems(targetLang: string): SelectItem[] {
+  const list = rexVoicesFor(targetLang);
+  const def = list.length ? rexVoiceName(resolveRexVoice('', targetLang)) : '';
+  return [
+    {
+      value: '',
+      label: 'Tự động',
+      sub: list.length ? `Giọng mặc định · ${def}` : 'Chưa có giọng cho ngôn ngữ này',
+      lead: `<span class="avatar sys">${ICON.wave}</span>`,
+    },
+    ...list.map<SelectItem>((v) => ({
+      value: v.id,
+      label: v.name,
+      sub: `${v.gender === 'f' ? 'Nữ' : 'Nam'} · ${v.locale}`,
+      lead: voiceAvatar(v.name, v.gender === 'f' ? 'female' : 'male'),
+      keywords: `${v.id} ${v.locale}`,
+      tags: [v.gender === 'f' ? 'female' : 'male'],
     })),
   ];
 }

@@ -6,9 +6,11 @@ import { dirname, join } from 'node:path';
 
 // Chạy: npm run build && npm run e2e   (CHROME=/đường/dẫn/chrome để đổi trình duyệt)
 //       TTS=vieneu npm run e2e          → thử giọng VieNeu (API giả lập) + tự chuyển giọng Chrome khi key sai
+//       TTS=rexapf npm run e2e          → thử RexAPF Voice (máy chủ 9router-mod giả lập)
 const EXT = join(dirname(fileURLToPath(import.meta.url)), '../dist/extension');
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const VIENEU = process.env.TTS === 'vieneu';
+const VIENEU = process.env.TTS === 'vieneu' || process.env.TTS === 'rexapf';
+const REXAPF = process.env.TTS === 'rexapf';
 // WAV im lặng, 8kHz mono
 const wav = (seconds) => {
   const n = Math.round(8000 * seconds) * 2, b = Buffer.alloc(44 + n);
@@ -56,6 +58,18 @@ const mock = http.createServer(async (req, res) => {
   let body = '';
   for await (const c of req) body += c;
   const j = JSON.parse(body);
+  if (req.url === '/v1/audio/speech') {
+    // RexAPF (9router-mod) giả: Bearer sk_9r_good → MP3/WAV; sai → 401 như withSaasGate.
+    const auth = req.headers.authorization;
+    vieneuCalls.push({ auth, ...j });
+    if (auth !== 'Bearer sk_9r_good' || !String(j.model).startsWith('edge-tts/')) {
+      res.statusCode = 401;
+      res.setHeader('content-type', 'application/json');
+      return res.end(JSON.stringify({ error: { message: 'Invalid API key provided.', type: 'authentication_error', code: 'invalid_api_key' } }));
+    }
+    res.setHeader('content-type', 'audio/wav');
+    return res.end(wav(Math.max(0.6, j.input.length * 0.07)));
+  }
   if (req.url === '/api/v1/audio/speech') {
     // VieNeu giả: key đúng → WAV dài 0,07s/ký tự; key sai → 401 kiểu OpenAI.
     const auth = req.headers.authorization;
@@ -84,11 +98,12 @@ const browser = await puppeteer.launch({
   args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'],
 });
 const sw = await (await browser.waitForTarget((t) => t.type() === 'service_worker' && t.url().endsWith('background.js'))).worker();
-await sw.evaluate(async (vieneu) => {
+await sw.evaluate(async (vieneu, rexapf) => {
   const cur = (await chrome.storage.sync.get('settings')).settings ?? {};
   await chrome.storage.sync.set({ settings: { ...cur, llmBaseUrl: 'http://localhost:8899/v1', llmModel: 'mock', mode: 'direct', targetLang: 'vi', duckVolume: 0.2,
-    ...(vieneu ? { ttsProvider: 'vieneu', vieneuBaseUrl: 'http://localhost:8899/api/v1' } : {}) } });
-  if (vieneu) await chrome.storage.local.set({ secrets: { vieneuApiKey: 'vn_sk_test_good' } });
+    ...(rexapf ? { ttsProvider: 'rexapf', rexapfBaseUrl: 'http://localhost:8899' } : vieneu ? { ttsProvider: 'vieneu', vieneuBaseUrl: 'http://localhost:8899/api/v1' } : {}) } });
+  if (rexapf) await chrome.storage.local.set({ secrets: { rexapfApiKey: 'sk_9r_good' } });
+  else if (vieneu) await chrome.storage.local.set({ secrets: { vieneuApiKey: 'vn_sk_test_good' } });
   // Ghi lại các lần phát audio VieNeu (offscreen).
   globalThis.__played = [];
   const send = chrome.runtime.sendMessage.bind(chrome.runtime);
@@ -105,7 +120,7 @@ await sw.evaluate(async (vieneu) => {
     setTimeout(() => opts.onEvent?.({ type: 'end' }), Math.min(2500, text.length * 60));
     cb?.();
   };
-}, VIENEU);
+}, VIENEU, REXAPF);
 for (const p of await browser.pages()) if (p.url().startsWith('chrome-extension://')) await p.close();
 
 const page = await browser.newPage();
@@ -145,6 +160,7 @@ const status = () =>
   });
 
 const volumes = [];
+const volumesStatus = [];
 let st;
 for (let i = 0; i < 40; i++) {
   await new Promise((r) => setTimeout(r, 500));
@@ -154,6 +170,7 @@ for (let i = 0; i < 40; i++) {
     return { t: +v.currentTime.toFixed(2), vol: +v.volume.toFixed(2), sub: document.getElementById('rexapf-vietsub-overlay')?.shadowRoot?.querySelector('.sub.on')?.textContent ?? '' };
   });
   volumes.push(v.vol);
+  volumesStatus.push(st.voice);
   if (i % 4 === 0) console.log(JSON.stringify({ state: st.state, msg: st.message, tr: st.translated, sp: st.spoken, audio: st.audioReady, voice: st.voice, ...v }));
   if (st.spoken >= 4) break;
 }
@@ -165,7 +182,7 @@ let fallbackStatus = null;
 if (VIENEU) {
   // Key sai + xóa cache → phải tự chuyển sang giọng Chrome cho các câu còn lại.
   await sw.evaluate(async () => {
-    await chrome.storage.local.set({ secrets: { vieneuApiKey: 'vn_sk_bad' } });
+    await chrome.storage.local.set({ secrets: { vieneuApiKey: 'vn_sk_bad', rexapfApiKey: 'sk_9r_bad' } });
     await caches.delete('vieneu-audio-v1');
   });
   await page.evaluate(() => (document.querySelector('video').currentTime = 26.5));
@@ -185,7 +202,17 @@ console.log('LLM calls:', llmCalls, '| min volume:', Math.min(...volumes), '| ma
 const texts = spoken.map((s) => s.text);
 const goodCalls = vieneuCalls.filter((c) => c.auth === 'Bearer vn_sk_test_good');
 console.log('VieNeu calls:', vieneuCalls.length, '| played:', JSON.stringify(played.map((p) => p.rate)));
-const checks = VIENEU ? {
+const rxGood = vieneuCalls.filter((c) => c.auth === 'Bearer sk_9r_good');
+const checks = REXAPF ? {
+  'lấy được phụ đề qua URL có PoToken của player': timedtextHits.some((h) => h.pot === 'GOODTOKEN' && h.ok),
+  'gọi RexAPF /v1/audio/speech với model edge-tts/vi-VN-HoaiMyNeural': rxGood.length >= 4 && rxGood.every((c) => c.model === 'edge-tts/vi-VN-HoaiMyNeural'),
+  'nội dung gửi RexAPF là bản dịch': rxGood.some((c) => c.input === 'Đây là câu số 1.'),
+  'phát ≥4 câu bằng audio RexAPF (offscreen), không dùng giọng Chrome khi key đúng': played.length >= 4 && (spoken.length === 0 || spoken[0].at > played[3].at),
+  'trạng thái hiện "RexAPF · Hoai My"': /RexAPF · Hoai My/.test(JSON.stringify(volumesStatus)),
+  'không tạo trùng audio (mỗi câu ≤1 lần gọi)': new Set(rxGood.map((c) => c.input)).size === rxGood.length,
+  'key sai (401) → tự chuyển giọng Chrome': spoken.length > 0 && /Chrome/.test(fallbackStatus?.voice ?? ''),
+  'giảm tiếng gốc khi đọc (20%) và khôi phục (100%)': Math.min(...volumes) === 0.2 && Math.max(...volumes) === 1,
+} : VIENEU ? {
   'lấy được phụ đề qua URL có PoToken của player': timedtextHits.some((h) => h.pot === 'GOODTOKEN' && h.ok),
   'gọi VieNeu với giọng Ban Mai, speed 1, mp3 24kHz': goodCalls.length >= 4 && goodCalls.every((c) => c.voice === 'Ban Mai' && c.speed === 1 && c.response_format === 'mp3' && c.sample_rate === 24000),
   'nội dung gửi VieNeu là bản dịch': goodCalls.some((c) => c.input === 'Đây là câu số 1.'),

@@ -57,9 +57,9 @@ export function mapVieneuError(status: number, bodyText: string, retryAfter: str
   }
 }
 
-/** Khóa cache audio: giọng + nội dung đã làm sạch. */
-export async function audioCacheKey(voice: string, text: string): Promise<string> {
-  const data = new TextEncoder().encode(`v4|${voice}|${text}`);
+/** Khóa cache audio: engine + giọng + nội dung đã làm sạch (engine 'v4' = VieNeu, 'edge' = RexAPF). */
+export async function audioCacheKey(voice: string, text: string, engine = 'v4'): Promise<string> {
+  const data = new TextEncoder().encode(`${engine}|${voice}|${text}`);
   const hash = await crypto.subtle.digest('SHA-256', data);
   const hex = [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('');
   return `https://vieneu-cache.vietsub.local/${hex}`;

@@ -1,6 +1,7 @@
 import { getLanguage } from '../../shared/languages.ts';
 import { getSecrets, getSettings, saveSecrets, saveSettings } from '../../shared/storage.ts';
 import type { Settings, TtsProvider, VieneuVoice } from '../../shared/types.ts';
+import { REXAPF_DEFAULT_BASE, rexVoicesFor, resolveRexVoice, rexVoiceName, sampleText } from '../../shared/rexapf.ts';
 import { VIENEU_ORIGIN } from '../../shared/vieneu.ts';
 import { ICON, esc, hydrateIcons } from '../ui/icons.ts';
 import { VOICE_CHIPS, chromeVoiceItems, sourceLanguageItems, vieneuItems, vieneuSub, voiceAvatar } from '../ui/items.ts';
@@ -57,6 +58,10 @@ let voices: VieneuVoice[] = [];
 let chip = 'all';
 let playing = '';
 let dirty = false;
+let targetLang = 'vi';
+let rexapfVoice = '';
+let rxChip = 'all';
+let rxPlaying = '';
 
 function markDirty() {
   if (dirty) return;
@@ -100,6 +105,110 @@ function renderGrid() {
   $('vnCount').textContent = voices.length ? `· ${voices.length} giọng` : '';
 }
 
+// ---------- Lưới giọng RexAPF ----------
+const RX_CHIPS = [
+  { id: 'all', label: 'Tất cả' },
+  { id: 'f', label: 'Nữ' },
+  { id: 'm', label: 'Nam giới' },
+];
+function renderRxGrid() {
+  const lang = getLanguage(targetLang);
+  $('rxLang').textContent = `${lang.flag} ${lang.name}`;
+  $('rxChips').innerHTML = RX_CHIPS.map(
+    (c) => `<button type="button" class="chip" data-rxchip="${c.id}" aria-pressed="${c.id === rxChip}">${esc(c.label)}</button>`,
+  ).join('');
+  const active = resolveRexVoice(rexapfVoice, targetLang);
+  const list = rexVoicesFor(targetLang).filter((v) => rxChip === 'all' || v.gender === rxChip || v.id === active);
+  const auto = !rexapfVoice || !list.some((v) => v.id === rexapfVoice);
+  $('rxGrid').innerHTML = list
+    .map((v) => {
+      const on = v.id === active;
+      const sub = `${v.gender === 'f' ? 'Nữ' : 'Nam'} · ${v.locale}${on && auto ? ' · mặc định' : ''}`;
+      return `<div class="vcard" role="radio" tabindex="${on ? 0 : -1}" aria-checked="${on}" data-rx="${esc(v.id)}" title="${esc(v.id)}">${voiceAvatar(
+        v.name,
+        v.gender === 'f' ? 'female' : 'male',
+      )}<span class="t"><b>${esc(v.name)}</b><small>${esc(sub)}</small></span><button type="button" class="play${rxPlaying === v.id ? ' busy' : ''}" data-rxplay="${esc(
+        v.id,
+      )}" aria-label="Nghe thử ${esc(v.name)}">${ICON.play}</button></div>`;
+    })
+    .join('') || `<div class="vg-more hint">Chưa có giọng RexAPF cho ${esc(lang.name)}</div>`;
+}
+
+function rxOrigin(): string | null {
+  return originOf(input('rexapfBaseUrl').value.trim() || REXAPF_DEFAULT_BASE);
+}
+
+async function rxPrepare(): Promise<boolean> {
+  const o = rxOrigin();
+  if (!o) {
+    say('rxInfo', 'err', 'URL máy chủ không hợp lệ');
+    return false;
+  }
+  if (!(await requestOrigins([o]))) {
+    say('rxInfo', 'err', `Cần cấp quyền truy cập ${new URL(o.replace('/*', '')).host}`);
+    return false;
+  }
+  await saveSettings({ rexapfBaseUrl: input('rexapfBaseUrl').value.trim() || REXAPF_DEFAULT_BASE });
+  await saveSecrets({ rexapfApiKey: input('rexapfApiKey').value.trim() });
+  return true;
+}
+
+function setRxState(ok: boolean | null, why = '') {
+  const el = $('rxState');
+  if (ok === null) {
+    el.innerHTML = '';
+    return;
+  }
+  el.className = `state ${ok ? 'ok' : 'err'}`;
+  el.innerHTML = ok ? `${ICON.check}Đã kết nối` : '';
+  if (!ok) el.textContent = 'Lỗi key';
+  el.title = why;
+}
+
+async function rxPreview(voice: string) {
+  if (rxPlaying) return;
+  if (!input('rexapfApiKey').value.trim()) return say('rxInfo', 'err', 'Nhập API key RexAPF trước');
+  if (!(await rxPrepare())) return;
+  rxPlaying = voice;
+  renderRxGrid();
+  say('rxInfo', 'hint', `Đang tạo giọng ${rexVoiceName(voice)}…`);
+  const st = await getSettings();
+  const t0 = Date.now();
+  const r: any = await chrome.runtime
+    .sendMessage({ type: 'ai.preview', provider: 'rexapf', voice, text: sampleText(targetLang), rate: st.rate, volume: st.ttsVolume })
+    .catch((e) => ({ ok: false, error: String(e) }));
+  rxPlaying = '';
+  renderRxGrid();
+  if (r?.error && !r.event) {
+    setRxState(false, r.error);
+    return say('rxInfo', 'err', r.error);
+  }
+  if (r?.ok) setRxState(true);
+  say(
+    'rxInfo',
+    r?.ok ? 'ok' : 'err',
+    r?.ok
+      ? `${rexVoiceName(voice)}: ${r.cached ? 'lấy từ bộ nhớ đệm' : `tạo trong ${Math.max(0, (Date.now() - t0 - (r.ms ?? 0)) / 1000).toFixed(1)}s`}, dài ${Number(r.duration ?? 0).toFixed(1)}s`
+      : `Lỗi phát: ${r?.error ?? r?.event}`,
+  );
+}
+
+async function rxCheck(silent = false) {
+  if (!input('rexapfApiKey').value.trim()) {
+    setRxState(null);
+    if (!silent) say('rxInfo', 'err', 'Nhập API key RexAPF trước');
+    return;
+  }
+  if (silent) {
+    const o = rxOrigin();
+    if (!o || !(await chrome.permissions.contains({ origins: [o] }))) return;
+  } else if (!(await rxPrepare())) return;
+  if (!silent) say('rxInfo', 'hint', 'Đang kiểm tra…');
+  const r: any = await chrome.runtime.sendMessage({ type: 'rexapf.check' }).catch((e) => ({ ok: false, error: String(e) }));
+  setRxState(!!r?.ok, r?.error ?? '');
+  if (!silent || !r?.ok) say('rxInfo', r?.ok ? 'ok' : 'err', r?.ok ? 'Key hợp lệ, máy chủ giọng hoạt động' : (r?.error ?? 'Lỗi'));
+}
+
 function renderChips() {
   $('vnChips').innerHTML = VOICE_CHIPS.map(
     (c) => `<button type="button" class="chip" data-chip="${c.id}" aria-pressed="${c.id === chip}">${esc(c.label)}</button>`,
@@ -132,7 +241,7 @@ async function preview(voice: string) {
   const st = await getSettings();
   const t0 = Date.now();
   const r: any = await chrome.runtime
-    .sendMessage({ type: 'vieneu.preview', voice, text: `Xin chào, tôi là ${voice}. Đây là giọng thuyết minh của RexAPF Translate.`, rate: st.rate, volume: st.ttsVolume })
+    .sendMessage({ type: 'ai.preview', provider: 'vieneu', voice, text: `Xin chào, tôi là ${voice}. Đây là giọng thuyết minh của RexAPF Translate.`, rate: st.rate, volume: st.ttsVolume })
     .catch((e) => ({ ok: false, error: String(e) }));
   playing = '';
   renderGrid();
@@ -199,11 +308,14 @@ async function save(): Promise<boolean> {
     pitch: Number(input('pitch').value),
     ttsProvider: provider.value as TtsProvider,
     vieneuVoice: vieneuVoice || 'Ban Mai',
+    rexapfVoice,
+    rexapfBaseUrl: input('rexapfBaseUrl').value.trim() || REXAPF_DEFAULT_BASE,
     voiceName: chromeSel.value,
   };
   const url = patch.mode === 'direct' ? patch.llmBaseUrl! : patch.serverUrl!;
   const vn = patch.ttsProvider === 'vieneu';
-  const origins = [originOf(url), vn ? VIENEU_ORIGIN : null].filter((x): x is string => !!x);
+  const rx = patch.ttsProvider === 'rexapf';
+  const origins = [...new Set([originOf(url), vn ? VIENEU_ORIGIN : null, rx ? originOf(patch.rexapfBaseUrl!) : null].filter((x): x is string => !!x))];
   // permissions.request phải chạy ngay trong user-gesture: gộp mọi origin vào một lần xin quyền.
   const granted = origins.length ? await requestOrigins(origins) : true;
   await saveSettings(patch);
@@ -211,8 +323,10 @@ async function save(): Promise<boolean> {
     llmApiKey: input('llmApiKey').value.trim(),
     licenseKey: input('licenseKey').value.trim(),
     vieneuApiKey: input('vieneuApiKey').value.trim(),
+    rexapfApiKey: input('rexapfApiKey').value.trim(),
   });
   dirty = false;
+  if (rx && granted) void rxCheck(true);
   if (vn && granted) {
     if (!voices.length) void loadVoices();
     void balance(true);
@@ -236,6 +350,8 @@ async function main() {
 
   const [s, sec] = await Promise.all([getSettings(), getSecrets()]);
   vieneuVoice = s.vieneuVoice;
+  rexapfVoice = s.rexapfVoice;
+  targetLang = s.targetLang;
 
   mode = new Segmented($('mode'), () => {
     syncBody();
@@ -256,6 +372,16 @@ async function main() {
   input('serverUrl').value = s.serverUrl;
   input('licenseKey').value = sec.licenseKey;
   input('vieneuApiKey').value = sec.vieneuApiKey;
+  input('rexapfApiKey').value = sec.rexapfApiKey;
+  input('rexapfBaseUrl').value = s.rexapfBaseUrl;
+  input('rexapfBaseUrl').addEventListener('input', () => {
+    setRxState(null);
+    markDirty();
+  });
+  input('rexapfApiKey').addEventListener('input', () => {
+    setRxState(null);
+    markDirty();
+  });
   for (const id of ['llmBaseUrl', 'llmModel', 'llmApiKey', 'serverUrl', 'licenseKey']) input(id).addEventListener('input', markDirty);
   input('vieneuApiKey').addEventListener('input', () => {
     setKeyState(null);
@@ -326,6 +452,55 @@ async function main() {
   void loadVoices();
   void balance(true);
 
+  // Lưới giọng RexAPF
+  renderRxGrid();
+  $('rxChips').addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-rxchip]');
+    if (!b) return;
+    rxChip = b.dataset.rxchip!;
+    renderRxGrid();
+  });
+  const rxGrid = $('rxGrid');
+  const pickRx = (id: string) => {
+    rexapfVoice = id;
+    renderRxGrid();
+    markDirty();
+  };
+  rxGrid.addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    const p = t.closest<HTMLElement>('[data-rxplay]');
+    if (p) return void rxPreview(p.dataset.rxplay!);
+    const card = t.closest<HTMLElement>('.vcard');
+    if (card) pickRx(card.dataset.rx!);
+  });
+  rxGrid.addEventListener('keydown', (e) => {
+    const cards = [...rxGrid.querySelectorAll<HTMLElement>('.vcard')];
+    const i = cards.indexOf(document.activeElement as HTMLElement);
+    if (i < 0) return;
+    const cols = getComputedStyle(rxGrid).gridTemplateColumns.split(' ').length;
+    const d = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols }[e.key];
+    if (d) {
+      e.preventDefault();
+      cards[Math.max(0, Math.min(cards.length - 1, i + d))]?.focus();
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      pickRx(cards[i]!.dataset.rx!);
+      rxGrid.querySelector<HTMLElement>('.vcard[aria-checked=true]')?.focus();
+    }
+  });
+  $('rxCheck').addEventListener('click', () => void rxCheck());
+  void rxCheck(true);
+  // Đổi ngôn ngữ đích ở popup → cập nhật lưới.
+  chrome.storage.onChanged.addListener((ch, area) => {
+    if (area !== 'sync' || !ch.settings) return;
+    const n = ch.settings.newValue as Settings | undefined;
+    if (n && n.targetLang !== targetLang) {
+      targetLang = n.targetLang;
+      rexapfVoice = n.rexapfVoice;
+      renderRxGrid();
+    }
+  });
+
   $('vnRefresh').addEventListener('click', async () => {
     await requestOrigins([VIENEU_ORIGIN]);
     await saveSecrets({ vieneuApiKey: input('vieneuApiKey').value.trim() });
@@ -335,6 +510,7 @@ async function main() {
   $('vnBalance').addEventListener('click', () => void balance());
   $('vnPreview').addEventListener('click', async () => {
     if (provider.value === 'vieneu') return preview(vieneuVoice);
+    if (provider.value === 'rexapf') return rxPreview(resolveRexVoice(rexapfVoice, targetLang));
     await testChromeVoice();
   });
   $('testVoice').addEventListener('click', () => void testChromeVoice());

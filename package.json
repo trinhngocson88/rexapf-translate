@@ -1,6 +1,6 @@
 {
   "name": "rexapf-vietsub",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "Chrome extension thuyết minh (lồng tiếng dịch) video YouTube + backend proxy thương mại",
@@ -15,7 +15,8 @@
     "e2e": "node e2e/mock-youtube.mjs",
     "license:create": "node server/src/cli.ts create",
     "license:list": "node server/src/cli.ts list",
-    "e2e:vieneu": "TTS=vieneu node e2e/mock-youtube.mjs"
+    "e2e:vieneu": "TTS=vieneu node e2e/mock-youtube.mjs",
+    "e2e:rexapf": "TTS=rexapf node e2e/mock-youtube.mjs"
   },
   "engines": {
     "node": ">=22.13"

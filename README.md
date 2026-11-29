@@ -19,6 +19,14 @@ Trang Cài đặt tự mở: nhập **Base URL / API key / Model** → *Lưu & k
 ## Cách dùng
 Mở video YouTube → extension tự thuyết minh. Popup: bật/tắt, ngôn ngữ đích, bộ dịch (AI / YouTube auto-translate miễn phí), giọng, tốc độ, âm lượng tiếng gốc, phụ đề dịch.
 
+## Giọng RexAPF Voice (khuyến nghị)
+Gọi `POST https://rexapf.com/v1/audio/speech` của 9router-mod với `model: "edge-tts/<giọng>"`. Đây là cùng engine giọng với tính năng “Trò chuyện” (`src/lib/speechSynthesis/voiceReplyTts.js`). Có giọng neural cho đủ 12 ngôn ngữ đích; danh sách giọng ghi sẵn trong `src/shared/rexapf-voices.ts`.
+1. Tạo API key tại **rexapf.com → API Gateway → Khóa API** (`sk_9r_…`, tài khoản cần gói hoặc credit).
+2. Cài đặt → **Giọng đọc → RexAPF Voice** → dán key → **Lưu** (Chrome hỏi quyền truy cập `rexapf.com`) → **Kiểm tra key**.
+3. Có thể đổi **Máy chủ** sang instance khác (vd. `http://localhost:20128` khi chạy 9router-mod local).
+
+Lỗi `401`/`402` (key sai, hết credit) → tạm dùng giọng Chrome. Lỗi `429`/`502` → tạm dừng rồi thử lại.
+
 ## Giọng VieNeu AI (tự nhập key)
 1. Tạo API key tại [vieneu.io → Developer](https://www.vieneu.io/#/developer) (`vn_sk_…`, cần gói token đang hoạt động).
 2. Cài đặt → **Giọng đọc → VieNeu AI** → dán key → **Lưu** (Chrome hỏi quyền truy cập `api.vieneu.io`).
@@ -63,6 +71,7 @@ Trong extension: Cài đặt → **Tài khoản VietSub (License)** → nhập U
 npm test        # unit: gộp phụ đề, prompt/parse LLM, scheduler, server (license/quota/cache)
 npm run e2e     # nạp extension thật vào Chrome, YouTube giả lập (có PoToken) + LLM giả
 TTS=vieneu npm run e2e   # như trên với VieNeu giả lập: tạo/phát audio, không gọi trùng, key sai → giọng Chrome
+TTS=rexapf npm run e2e   # như trên với máy chủ RexAPF giả lập (edge-tts)
 ```
 
 ## Giới hạn hiện tại / hướng tiếp

@@ -1,8 +1,9 @@
 import { getLanguage } from '../../shared/languages.ts';
+import { sampleText } from '../../shared/rexapf.ts';
 import { getSettings, saveSettings } from '../../shared/storage.ts';
 import type { DubStatus, Settings, TtsProvider, VieneuVoice } from '../../shared/types.ts';
 import { ICON, hydrateIcons } from '../ui/icons.ts';
-import { chromeVoiceItems, languageItems, vieneuItems, vieneuTriggerSub, VOICE_CHIPS } from '../ui/items.ts';
+import { chromeVoiceItems, languageItems, rexapfItems, vieneuItems, vieneuTriggerSub, VOICE_CHIPS } from '../ui/items.ts';
 import { Segmented, Select, bindSlider } from '../ui/select.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -44,7 +45,7 @@ async function refreshStatus() {
   text.textContent = s.message;
   text.title = s.message;
   if (s.voice) {
-    const vn = s.voice.startsWith('VieNeu');
+    const vn = /^(VieNeu|RexAPF)/.test(s.voice);
     pill.className = `pill${vn ? ' ai' : ''}`;
     pill.innerHTML = `${vn ? ICON.wave : ICON.chrome}<span></span>`;
     pill.querySelector('span')!.textContent = s.voice;
@@ -74,6 +75,9 @@ async function main() {
       await pushRecent(v);
       lang.setItems(languageItems(await recentLangs()), v);
       chromeVoice.setItems(await chromeVoiceItems(v), '');
+      await saveSettings({ rexapfVoice: '' });
+      rxVoice.setItems(rexapfItems(v), '');
+      syncVnAvail();
       updateProvider(provider.value as TtsProvider);
     },
   });
@@ -88,6 +92,28 @@ async function main() {
     onChange: (v) => void saveSettings({ voiceName: v }),
   });
   chromeVoice.setItems(await chromeVoiceItems(s.targetLang), s.voiceName);
+
+  // ---- Giọng RexAPF ----
+  let rxPlaying = false;
+  const rxVoice = new Select($('rexapfVoice'), {
+    tall: true,
+    searchable: true,
+    searchPlaceholder: 'Tìm giọng…',
+    emptyText: 'Không có giọng phù hợp',
+    trailing: (it) =>
+      `<button type="button" class="play" data-action="play" title="Nghe thử ${it.label}" aria-label="Nghe thử ${it.label}">${ICON.play}</button>`,
+    onAction: async (_a, it) => {
+      if (rxPlaying) return;
+      rxPlaying = true;
+      const st = await getSettings();
+      await chrome.runtime
+        .sendMessage({ type: 'ai.preview', provider: 'rexapf', voice: it.value, text: sampleText(st.targetLang), rate: st.rate, volume: st.ttsVolume })
+        .catch(() => null);
+      rxPlaying = false;
+    },
+    onChange: (v) => void saveSettings({ rexapfVoice: v }),
+  });
+  rxVoice.setItems(rexapfItems(s.targetLang), s.rexapfVoice);
 
   // ---- Giọng VieNeu ----
   let voices: VieneuVoice[] = [];
@@ -109,7 +135,7 @@ async function main() {
       vnVoice.refresh();
       const st = await getSettings();
       await chrome.runtime
-        .sendMessage({ type: 'vieneu.preview', voice: it.value, text: `Xin chào, tôi là ${it.label}. Đây là giọng thuyết minh của RexAPF Translate.`, rate: st.rate, volume: st.ttsVolume })
+        .sendMessage({ type: 'ai.preview', provider: 'vieneu', voice: it.value, text: `Xin chào, tôi là ${it.label}. Đây là giọng thuyết minh của RexAPF Translate.`, rate: st.rate, volume: st.ttsVolume })
         .catch(() => null);
       playing = '';
       vnVoice.refresh();
@@ -127,10 +153,13 @@ async function main() {
   setVnTrigger(s.vieneuVoice);
 
   let hasKey = true;
+  let hasRxKey = true;
   const updateProvider = (p: TtsProvider) => {
     chromeVoice.root.hidden = p !== 'chrome';
+    rxVoice.root.hidden = p !== 'rexapf';
     vnVoice.root.hidden = p !== 'vieneu';
     $('vnNotice').hidden = p !== 'vieneu' || hasKey;
+    $('rxNotice').hidden = p !== 'rexapf' || hasRxKey;
   };
   const provider = new Segmented($('ttsProvider'), (v) => {
     updateProvider(v as TtsProvider);
@@ -153,6 +182,7 @@ async function main() {
     voices = r?.voices ?? [];
     setVnTrigger(vnVoice.value || s.vieneuVoice);
     hasKey = !!sec?.secrets?.vieneuApiKey;
+    hasRxKey = !!sec?.secrets?.rexapfApiKey;
     updateProvider(provider.value as TtsProvider);
   })();
 
@@ -188,10 +218,11 @@ async function main() {
   box.addEventListener('toggle', () => localStorage.setItem('audioBoxOpen', box.open ? '1' : '0'));
 
   $('options').addEventListener('click', () => chrome.runtime.openOptionsPage());
-  $('vnSetup').addEventListener('click', (e) => {
-    e.preventDefault();
-    void chrome.tabs.create({ url: chrome.runtime.getURL('options/options.html#voice') });
-  });
+  for (const id of ['vnSetup', 'rxSetup'])
+    $(id).addEventListener('click', (e) => {
+      e.preventDefault();
+      void chrome.tabs.create({ url: chrome.runtime.getURL('options/options.html#voice') });
+    });
   $('reload').addEventListener('click', async () => {
     const tab = await activeTab();
     if (tab?.id) await chrome.tabs.sendMessage(tab.id, { type: 'reload' }).catch(() => {});
