@@ -2,69 +2,82 @@
 <html lang="vi">
 <head>
   <meta charset="utf-8" />
+  <title>RexAPF Translate</title>
   <link rel="stylesheet" href="../ui.css" />
   <style>
-    body { width: 320px; padding: 14px; }
-    .val { color: var(--muted); font-weight: 400; }
+    body { width: 360px; }
+    .head { display: flex; justify-content: space-between; align-items: center; padding: 16px 16px 12px; }
+    .body { padding: 0 16px 16px; display: flex; flex-direction: column; gap: 12px; }
+    .foot { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--color-border); }
+    .status { display: flex; flex-direction: column; gap: 10px; }
+    .status .top { display: flex; align-items: center; gap: 8px; font-weight: 600; min-width: 0; }
+    .status .top #statusText { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .status .top .pill { margin-left: auto; }
+    .legend { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-xs); color: var(--color-muted); }
+    .legend span:last-child { text-align: right; }
+    .notice { font-size: var(--fs-xs); border-radius: var(--r-md); padding: 8px 10px; background: #fff8e6; color: #92600a; display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+    .notice a { white-space: nowrap; }
+    body.off .body > :not(.status-card) { opacity: .5; pointer-events: none; }
   </style>
 </head>
 <body>
-  <div class="row">
-    <h1><span class="logo">VS</span> VietSub Thuyết minh</h1>
-    <label class="switch" title="Bật/tắt"><input type="checkbox" id="enabled" /><span></span></label>
-  </div>
-
-  <div class="card status" style="margin-top:12px">
-    <span class="dot" id="dot"></span>
-    <div>
-      <div id="statusText">Mở một video YouTube để bắt đầu</div>
-      <div class="hint" id="statusDetail"></div>
+  <header class="head">
+    <div class="brand">
+      <span class="logo" data-logo></span>
+      <div><div class="name">RexAPF <span>Translate</span></div><div class="tag">Thuyết minh video bằng AI</div></div>
     </div>
-  </div>
+    <label class="switch" title="Bật/tắt thuyết minh"><input type="checkbox" id="enabled" aria-label="Bật thuyết minh" /><span></span></label>
+  </header>
 
-  <label for="targetLang">Thuyết minh sang</label>
-  <select id="targetLang"></select>
+  <main class="body">
+    <section class="card status status-card" aria-live="polite">
+      <div class="top"><span class="dot" id="dot"></span><span id="statusText">Mở một video YouTube để bắt đầu</span><span class="pill" id="voicePill" hidden></span></div>
+      <div id="progressBox" hidden>
+        <div class="progress" role="progressbar" aria-label="Tiến độ"><i class="sp" id="pSpoken"></i><i class="tr" id="pTrans"></i></div>
+        <div class="legend" style="margin-top:6px"><span id="progText"></span><span id="trackText"></span></div>
+      </div>
+    </section>
 
-  <label>Bộ dịch</label>
-  <div class="seg">
-    <label><input type="radio" name="engine" value="llm" /><span>AI (chất lượng)</span></label>
-    <label><input type="radio" name="engine" value="youtube" /><span>YouTube (miễn phí)</span></label>
-  </div>
+    <div class="field"><div class="lbl">Thuyết minh sang</div><div id="targetLang" aria-label="Ngôn ngữ thuyết minh"></div></div>
 
-  <label>Nguồn giọng</label>
-  <div class="seg">
-    <label><input type="radio" name="ttsProvider" value="chrome" /><span>Chrome</span></label>
-    <label><input type="radio" name="ttsProvider" value="vieneu" /><span>VieNeu AI</span></label>
-  </div>
+    <div class="field">
+      <div class="lbl">Giọng đọc</div>
+      <div class="seg" id="ttsProvider">
+        <button data-value="chrome">Chrome<small>Miễn phí</small></button>
+        <button data-value="vieneu">VieNeu AI<small>Tự nhiên</small></button>
+      </div>
+      <div id="voiceName" aria-label="Giọng Chrome"></div>
+      <div id="vieneuVoice" aria-label="Giọng VieNeu"></div>
+      <div class="notice" id="vnNotice" hidden><span>Chưa có API key VieNeu — đang dùng giọng Chrome.</span><a href="#" id="vnSetup">Nhập key</a></div>
+    </div>
 
-  <div id="chromeVoice">
-    <label for="voiceName">Giọng đọc</label>
-    <select id="voiceName"></select>
-  </div>
-  <div id="vieneuVoiceBox" hidden>
-    <label for="vieneuVoice">Giọng VieNeu</label>
-    <select id="vieneuVoice"></select>
-    <div class="hint" id="vnHint"></div>
-  </div>
+    <div class="field">
+      <div class="lbl">Bộ dịch</div>
+      <div class="seg" id="engine">
+        <button data-value="llm">AI chất lượng</button>
+        <button data-value="youtube">YouTube miễn phí</button>
+      </div>
+    </div>
 
-  <label for="rate">Tốc độ đọc <span class="val" id="rateVal"></span></label>
-  <input type="range" id="rate" min="0.7" max="1.8" step="0.05" />
+    <details class="collapse" id="audioBox">
+      <summary>Âm thanh &amp; hiển thị<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></summary>
+      <div class="c">
+        <div class="field"><label class="lbl" for="rate">Tốc độ đọc <span class="val" id="rateVal"></span></label>
+          <input class="slider" type="range" id="rate" min="0.7" max="1.8" step="0.05" /></div>
+        <div class="field"><label class="lbl" for="duckVolume">Tiếng gốc khi thuyết minh <span class="val" id="duckVal"></span></label>
+          <input class="slider" type="range" id="duckVolume" min="0" max="1" step="0.05" /></div>
+        <div class="field"><label class="lbl" for="ttsVolume">Giọng thuyết minh <span class="val" id="ttsVal"></span></label>
+          <input class="slider" type="range" id="ttsVolume" min="0.1" max="1" step="0.05" /></div>
+        <div class="line"><div class="l">Hiện phụ đề dịch<small>Hiển thị trên video</small></div>
+          <label class="switch"><input type="checkbox" id="showSubtitles" aria-label="Hiện phụ đề dịch" /><span></span></label></div>
+      </div>
+    </details>
+  </main>
 
-  <label for="duckVolume">Âm lượng tiếng gốc khi thuyết minh <span class="val" id="duckVal"></span></label>
-  <input type="range" id="duckVolume" min="0" max="1" step="0.05" />
-
-  <label for="ttsVolume">Âm lượng giọng thuyết minh <span class="val" id="ttsVal"></span></label>
-  <input type="range" id="ttsVolume" min="0.1" max="1" step="0.05" />
-
-  <div class="row" style="margin-top:12px">
-    <span>Hiện phụ đề dịch</span>
-    <label class="switch"><input type="checkbox" id="showSubtitles" /><span></span></label>
-  </div>
-
-  <div class="row" style="margin-top:14px">
-    <button class="btn ghost" id="reload">Tải lại phụ đề</button>
-    <button class="btn ghost" id="options">Cài đặt API…</button>
-  </div>
+  <footer class="foot">
+    <button class="btn ghost flex" id="reload" data-icon="reload">Tải lại phụ đề</button>
+    <button class="btn ghost flex" id="options" data-icon="gear">Cài đặt</button>
+  </footer>
   <script type="module" src="popup.js"></script>
 </body>
 </html>

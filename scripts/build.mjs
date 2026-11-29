@@ -19,7 +19,7 @@ const copyStatic = () => {
   const manifest = JSON.parse(readFileSync(join(src, 'manifest.json'), 'utf8'));
   manifest.version = pkg.version;
   writeFileSync(join(out, 'manifest.json'), JSON.stringify(manifest, null, 2));
-  cpSync(join(src, 'icons'), join(out, 'icons'), { recursive: true });
+  cpSync(join(src, 'icons'), join(out, 'icons'), { recursive: true, filter: (f) => !f.endsWith('.svg') });
   cpSync(join(src, 'ui.css'), join(out, 'ui.css'));
   mkdirSync(join(out, 'popup'), { recursive: true });
   mkdirSync(join(out, 'options'), { recursive: true });
@@ -51,7 +51,7 @@ if (watch) {
   for (const b of builds) await esbuild.build({ ...common, ...b });
   if (zip) {
     const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-    const file = join(root, `dist/vietsub-extension-${pkg.version}.zip`);
+    const file = join(root, `dist/rexapf-translate-${pkg.version}.zip`);
     rmSync(file, { force: true });
     execSync(`cd "${out}" && zip -qr "${file}" .`);
     console.log('Đã tạo', file);

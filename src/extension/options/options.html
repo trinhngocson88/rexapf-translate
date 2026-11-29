@@ -2,99 +2,203 @@
 <html lang="vi">
 <head>
   <meta charset="utf-8" />
-  <title>VietSub Thuyết minh — Cài đặt</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RexAPF Translate — Cài đặt</title>
   <link rel="stylesheet" href="../ui.css" />
   <style>
-    body { max-width: 640px; margin: 32px auto; padding: 0 20px; font-size: 14px; }
-    .panel { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-top: 14px; }
-    .actions { display: flex; gap: 8px; margin-top: 14px; align-items: center; }
-    #result, #acct { margin-left: 6px; }
-    [data-mode] { display: none; }
-    body.direct [data-mode=direct], body.server [data-mode=server] { display: block; }
-    [data-tts] { display: none; }
-    body.tts-chrome [data-tts=chrome], body.tts-vieneu [data-tts=vieneu] { display: block; }
-    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    body { background: var(--color-surface); min-height: 100vh; font-size: var(--fs-md); }
+    .shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; max-width: 1100px; margin: 0 auto; }
+    .side { position: sticky; top: 0; height: 100vh; padding: 24px 14px; display: flex; flex-direction: column; gap: 4px; }
+    .side .brand { padding: 0 8px 22px; }
+    .nav { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: var(--r-md); color: var(--color-text-2); font-weight: 500; text-decoration: none; }
+    .nav:hover { background: var(--color-surface-2); text-decoration: none; }
+    .nav svg { width: 16px; height: 16px; }
+    .nav[aria-current=page] { background: var(--color-bg); color: var(--color-primary); font-weight: 600; box-shadow: var(--shadow-sm); }
+    .side .ver { margin-top: auto; font-size: var(--fs-xs); color: var(--color-muted); padding: 0 10px; }
+    .main { background: var(--color-bg); border-left: 1px solid var(--color-border); padding: 32px 40px 0; display: flex; flex-direction: column; min-height: 100vh; }
+    .view { display: none; flex-direction: column; gap: 18px; max-width: 720px; padding-bottom: 32px; }
+    .view.on { display: flex; }
+    .view > header h2 { margin: 0; font-size: var(--fs-xl); }
+    .view > header p { margin: 4px 0 0; color: var(--color-muted); }
+    .section { border: 1px solid var(--color-border); border-radius: var(--r-lg); padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+    .section > .sh { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .section > .sh b { font-size: var(--fs-lg); }
+    .cards2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .pcard { border: 1.5px solid var(--color-border); border-radius: var(--r-lg); padding: 14px 40px 14px 14px; display: flex; gap: 12px; position: relative; cursor: pointer; text-align: left; background: var(--color-bg); font: inherit; color: inherit; }
+    .pcard:hover { border-color: var(--color-border-strong); }
+    .pcard:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+    .pcard[aria-checked=true] { border-color: var(--color-primary); background: var(--color-primary-soft); }
+    .pcard .ic { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--color-surface-2); flex: none; color: var(--color-text-2); }
+    .pcard[aria-checked=true] .ic { background: var(--color-primary); color: #fff; }
+    .pcard .ic svg { width: 18px; height: 18px; }
+    .pcard b { display: block; margin-bottom: 2px; }
+    .pcard small { color: var(--color-muted); font-size: var(--fs-sm); }
+    .pcard .radio { position: absolute; top: 14px; right: 14px; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--ink-400); }
+    .pcard[aria-checked=true] .radio { border: 5px solid var(--color-primary); }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .stats { display: flex; gap: 12px; align-items: stretch; }
+    .stat { flex: 1; background: var(--color-surface); border-radius: var(--r-md); padding: 10px 12px; min-width: 0; }
+    .stat small { color: var(--color-muted); font-size: var(--fs-xs); }
+    .stat b { display: block; font-size: var(--fs-lg); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .stat b em { font-style: normal; font-size: var(--fs-xs); color: var(--color-muted); font-weight: 500; }
+    .voicegrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-height: 336px; overflow-y: auto; padding: 2px; }
+    .vcard { border: 1px solid var(--color-border); border-radius: var(--r-md); padding: 10px; display: flex; gap: 10px; align-items: center; cursor: pointer; background: var(--color-bg); text-align: left; font: inherit; color: inherit; }
+    .vcard:hover { border-color: var(--color-border-strong); }
+    .vcard:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+    .vcard[aria-checked=true] { border-color: var(--color-primary); background: var(--color-primary-soft); }
+    .vcard .t { flex: 1; min-width: 0; }
+    .vcard .t b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .vcard .t small { color: var(--color-muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+    .vcard[aria-checked=true] .play { background: var(--color-primary); border-color: var(--color-primary); color: #fff; }
+    .vg-more { grid-column: 1 / -1; text-align: center; padding: 6px; }
+    .savebar { position: sticky; bottom: 0; background: color-mix(in srgb, var(--color-bg) 92%, transparent); backdrop-filter: blur(6px); border-top: 1px solid var(--color-border);
+      margin: auto -40px 0; padding: 12px 40px; display: flex; align-items: center; gap: 8px; }
+    .savebar .msg { margin-right: auto; font-size: var(--fs-sm); font-weight: 600; display: flex; align-items: center; gap: 6px; }
+    .savebar .msg svg { width: 14px; height: 14px; }
+    .msg.hint { font-weight: 500; }
+    .inline-msg { font-size: var(--fs-sm); }
+    .about p { margin: 0; color: var(--color-text-2); line-height: 1.6; }
+    .kv { display: grid; grid-template-columns: 160px 1fr; gap: 8px 12px; font-size: var(--fs-sm); }
+    .kv dt { color: var(--color-muted); } .kv dd { margin: 0; }
+    @media (max-width: 760px) {
+      .shell { grid-template-columns: 1fr; }
+      .side { position: static; height: auto; flex-direction: row; flex-wrap: wrap; }
+      .side .brand, .side .ver { display: none; }
+      .main { padding: 20px; }
+      .savebar { margin: auto -20px 0; padding: 12px 20px; }
+      .cards2, .grid2 { grid-template-columns: 1fr; }
+      .voicegrid { grid-template-columns: 1fr 1fr; }
+    }
   </style>
 </head>
 <body>
-  <h1><span class="logo">VS</span> VietSub Thuyết minh — Cài đặt</h1>
-  <p class="hint">Thuyết minh video YouTube sang ngôn ngữ bạn chọn, dùng phụ đề của video + AI dịch + giọng đọc Chrome hoặc VieNeu AI.</p>
+<div class="shell">
+  <aside class="side">
+    <div class="brand"><span class="logo" data-logo></span><div><div class="name">RexAPF <span>Translate</span></div><div class="tag">Cài đặt</div></div></div>
+    <a class="nav" href="#translate" data-icon="globe">Dịch &amp; AI</a>
+    <a class="nav" href="#voice" data-icon="mic">Giọng đọc</a>
+    <a class="nav" href="#account" data-icon="key">Tài khoản RexAPF</a>
+    <a class="nav" href="#advanced" data-icon="sliders">Nâng cao</a>
+    <a class="nav" href="#about" data-icon="info">Giới thiệu</a>
+    <div class="ver" id="ver"></div>
+  </aside>
 
-  <h2>Chế độ kết nối</h2>
-  <div class="seg">
-    <label><input type="radio" name="mode" value="direct" /><span>Tự dùng API key (OpenAI-compatible)</span></label>
-    <label><input type="radio" name="mode" value="server" /><span>Tài khoản VietSub (License)</span></label>
-  </div>
-
-  <div class="panel" data-mode="direct">
-    <label for="llmBaseUrl">Base URL</label>
-    <input type="url" id="llmBaseUrl" placeholder="https://api.openai.com/v1" />
-    <div class="hint">Bất kỳ API tương thích OpenAI: OpenAI, DeepSeek (https://api.deepseek.com/v1), OpenRouter, Groq, Ollama (http://localhost:11434/v1)…</div>
-    <label for="llmApiKey">API key</label>
-    <input type="password" id="llmApiKey" placeholder="sk-…" autocomplete="off" />
-    <div class="hint">Key chỉ lưu trên máy này (chrome.storage.local), không đồng bộ.</div>
-    <label for="llmModel">Model</label>
-    <input type="text" id="llmModel" placeholder="gpt-4o-mini" />
-  </div>
-
-  <div class="panel" data-mode="server">
-    <label for="serverUrl">Máy chủ VietSub</label>
-    <input type="url" id="serverUrl" placeholder="https://api.vietsub.example" />
-    <label for="licenseKey">License key</label>
-    <input type="password" id="licenseKey" placeholder="vs_live_…" autocomplete="off" />
-    <div class="actions"><button class="btn ghost" id="checkAcct">Kiểm tra tài khoản</button><span id="acct" class="hint"></span></div>
-  </div>
-
-  <h2>Nguồn phụ đề</h2>
-  <label for="sourceLang">Ngôn ngữ gốc của video</label>
-  <select id="sourceLang"><option value="auto">Tự nhận diện</option></select>
-
-  <h2>Giọng đọc</h2>
-  <div class="seg">
-    <label><input type="radio" name="ttsProvider" value="chrome" /><span>Giọng Chrome (miễn phí)</span></label>
-    <label><input type="radio" name="ttsProvider" value="vieneu" /><span>VieNeu AI (tự nhiên)</span></label>
-  </div>
-
-  <div class="panel" data-tts="vieneu">
-    <label for="vieneuApiKey">API key VieNeu</label>
-    <input type="password" id="vieneuApiKey" placeholder="vn_sk_…" autocomplete="off" />
-    <div class="hint">Tạo key tại <a href="https://www.vieneu.io/#/developer" target="_blank">vieneu.io → Developer</a> (cần gói token đang hoạt động). Key chỉ lưu trên máy này.
-      Tính phí theo ký tự bản dịch (~2,2 token/ký tự, tối thiểu 50 ký tự/lần gọi); câu đã tạo được lưu lại nên xem lại không tốn thêm.</div>
-    <div class="grid2">
-      <div>
-        <label for="vnRegion">Lọc theo miền</label>
-        <select id="vnRegion"><option value="">Tất cả</option><option value="north">Bắc</option><option value="central">Trung</option><option value="south">Nam</option></select>
+  <main class="main">
+    <!-- ============ DỊCH & AI ============ -->
+    <section class="view" id="v-translate">
+      <header><h2>Dịch &amp; AI</h2><p>Chọn cách kết nối mô hình AI để dịch phụ đề.</p></header>
+      <div class="cards2" id="mode" role="radiogroup">
+        <button class="pcard" data-value="direct" role="radio"><span class="ic" data-icon="key"></span><span><b>Tự dùng API key</b><small>Bất kỳ API tương thích OpenAI: OpenAI, DeepSeek, OpenRouter, Groq, Ollama…</small></span><span class="radio"></span></button>
+        <button class="pcard" data-value="server" role="radio"><span class="ic" data-icon="server"></span><span><b>Tài khoản RexAPF<span class="badge-ai">License</span></b><small>Dùng máy chủ RexAPF, không cần tự quản lý key.</small></span><span class="radio"></span></button>
       </div>
-      <div>
-        <label for="vnGender">Giới tính</label>
-        <select id="vnGender"><option value="">Tất cả</option><option value="female">Nữ</option><option value="male">Nam</option></select>
+
+      <div class="section" data-mode="direct">
+        <div class="sh"><b>Kết nối API</b></div>
+        <div class="field"><label class="lbl" for="llmBaseUrl">Base URL</label>
+          <div class="input"><span data-icon="globe"></span><input type="url" id="llmBaseUrl" placeholder="https://api.openai.com/v1" /></div>
+          <div class="hint">Ví dụ: https://api.deepseek.com/v1 · https://openrouter.ai/api/v1 · http://localhost:11434/v1</div></div>
+        <div class="grid2">
+          <div class="field"><label class="lbl" for="llmApiKey">API key</label>
+            <div class="input"><span data-icon="key"></span><input type="password" id="llmApiKey" placeholder="sk-…" autocomplete="off" /><button class="btn subtle sm" type="button" data-reveal="llmApiKey">Hiện</button></div></div>
+          <div class="field"><label class="lbl" for="llmModel">Model</label>
+            <div class="input"><span data-icon="ai"></span><input type="text" id="llmModel" placeholder="gpt-4o-mini" /></div></div>
+        </div>
+        <div class="hint">Key chỉ lưu trên máy này, không đồng bộ.</div>
       </div>
-    </div>
-    <label for="vieneuVoice">Giọng VieNeu <span class="hint" id="vnCount"></span></label>
-    <select id="vieneuVoice"></select>
-    <div class="actions">
-      <button class="btn ghost" id="vnPreview">Nghe thử giọng</button>
-      <button class="btn ghost" id="vnBalance">Xem số dư token</button>
-      <button class="btn ghost" id="vnRefresh" title="Tải lại danh sách giọng (gồm giọng nhân bản của bạn)">↻</button>
-    </div>
-    <div class="hint" id="vnInfo"></div>
-    <div class="hint" style="margin-top:8px">Khi VieNeu lỗi (key sai, hết token, mất mạng) extension tự chuyển sang giọng Chrome để không bị ngắt thuyết minh.</div>
-  </div>
 
-  <label for="maxRate">Tốc độ tối đa khi cần đuổi kịp lời thoại: <span id="maxRateVal"></span></label>
-  <input type="range" id="maxRate" min="1.2" max="2.5" step="0.1" />
-  <label for="pitch">Cao độ giọng: <span id="pitchVal"></span></label>
-  <input type="range" id="pitch" min="0.5" max="1.5" step="0.05" />
-  <div class="actions" data-tts="chrome">
-    <button class="btn ghost" id="testVoice">Nghe thử giọng Chrome</button>
-    <span class="hint" id="voiceInfo"></span>
-  </div>
+      <div class="section">
+        <div class="sh"><b>Nguồn phụ đề</b></div>
+        <div class="field"><div class="lbl">Ngôn ngữ gốc của video</div><div id="sourceLang" aria-label="Ngôn ngữ gốc"></div></div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center"><button class="btn ghost" id="test" data-icon="plug">Kiểm tra kết nối</button><span class="inline-msg" id="testMsg"></span></div>
+    </section>
 
-  <div class="actions" style="margin-top:24px">
-    <button class="btn" id="save">Lưu</button>
-    <button class="btn ghost" id="test">Lưu &amp; kiểm tra kết nối</button>
-    <span id="result"></span>
-  </div>
-  <script type="module" src="options.js"></script>
+    <!-- ============ GIỌNG ĐỌC ============ -->
+    <section class="view" id="v-voice">
+      <header><h2>Giọng đọc</h2><p>Chọn nguồn giọng thuyết minh. Khi VieNeu lỗi, hệ thống tự chuyển sang giọng Chrome.</p></header>
+      <div class="cards2" id="ttsProvider" role="radiogroup">
+        <button class="pcard" data-value="chrome" role="radio"><span class="ic" data-icon="chrome"></span><span><b>Giọng Chrome</b><small>Miễn phí, có sẵn trên máy. Chất lượng tùy hệ điều hành.</small></span><span class="radio"></span></button>
+        <button class="pcard" data-value="vieneu" role="radio"><span class="ic" data-icon="wave"></span><span><b>VieNeu AI<span class="badge-ai">AI</span></b><small>700+ giọng Việt tự nhiên, dùng API key của bạn.</small></span><span class="radio"></span></button>
+      </div>
+
+      <div class="section" data-tts="vieneu">
+        <div class="sh"><b>Kết nối VieNeu</b><a href="https://www.vieneu.io/#/developer" target="_blank" rel="noopener">Lấy API key ↗</a></div>
+        <div class="field"><label class="lbl" for="vieneuApiKey">API key</label>
+          <div class="input"><span data-icon="key"></span><input type="password" id="vieneuApiKey" placeholder="vn_sk_…" autocomplete="off" /><span class="state" id="vnState"></span><button class="btn subtle sm" type="button" data-reveal="vieneuApiKey">Hiện</button></div>
+          <div class="hint">Chỉ lưu trên máy này. Tính phí theo ký tự bản dịch (~2,2 token/ký tự, tối thiểu 50 ký tự/lần gọi); câu đã tạo được lưu lại nên xem lại không tốn thêm.</div></div>
+        <div class="stats">
+          <div class="stat"><small>Token còn dùng được</small><b id="stTokens">—</b></div>
+          <div class="stat"><small>Tương đương</small><b id="stHours">—</b></div>
+          <div class="stat"><small>Gói</small><b id="stPlan">—</b></div>
+          <button class="btn ghost icon" id="vnBalance" title="Cập nhật số dư" aria-label="Cập nhật số dư" data-icon="refresh"></button>
+        </div>
+        <div class="inline-msg hint" id="vnInfo"></div>
+      </div>
+
+      <div class="section" data-tts="vieneu">
+        <div class="sh"><b>Giọng mặc định <span class="hint" id="vnCount"></span></b>
+          <div class="chips" id="vnChips"></div></div>
+        <div class="input"><span data-icon="search"></span><input type="text" id="vnSearch" placeholder="Tìm theo tên, phong cách…" autocomplete="off" /><button class="btn ghost sm" id="vnRefresh" type="button" title="Tải lại danh sách (gồm giọng nhân bản)" data-icon="refresh">Tải lại</button></div>
+        <div class="voicegrid" id="voiceGrid" role="radiogroup" aria-label="Giọng VieNeu"></div>
+      </div>
+
+      <div class="section" data-tts="chrome">
+        <div class="sh"><b>Giọng Chrome</b><button class="btn ghost sm" id="testVoice" type="button" data-icon="play">Nghe thử</button></div>
+        <div class="field"><div class="lbl">Giọng cho ngôn ngữ đích <span class="val muted" id="chromeLang"></span></div><div id="voiceName" aria-label="Giọng Chrome"></div></div>
+        <div class="inline-msg hint" id="voiceInfo"></div>
+      </div>
+
+      <div class="section">
+        <div class="sh"><b>Nhịp đọc</b></div>
+        <div class="grid2">
+          <div class="field"><label class="lbl" for="maxRate">Tốc độ tối đa khi đuổi lời thoại <span class="val" id="maxRateVal"></span></label>
+            <input class="slider" type="range" id="maxRate" min="1.2" max="2.5" step="0.1" /></div>
+          <div class="field"><label class="lbl" for="pitch">Cao độ (chỉ giọng Chrome) <span class="val" id="pitchVal"></span></label>
+            <input class="slider" type="range" id="pitch" min="0.5" max="1.5" step="0.05" /></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ TÀI KHOẢN ============ -->
+    <section class="view" id="v-account">
+      <header><h2>Tài khoản RexAPF</h2><p>Dùng license RexAPF để dịch qua máy chủ, không cần API key riêng.</p></header>
+      <div class="section">
+        <div class="field"><label class="lbl" for="serverUrl">Máy chủ</label>
+          <div class="input"><span data-icon="server"></span><input type="url" id="serverUrl" placeholder="https://api.rexapf.example" /></div></div>
+        <div class="field"><label class="lbl" for="licenseKey">License key</label>
+          <div class="input"><span data-icon="key"></span><input type="password" id="licenseKey" placeholder="vs_live_…" autocomplete="off" /><button class="btn subtle sm" type="button" data-reveal="licenseKey">Hiện</button></div></div>
+        <div style="display:flex;gap:8px;align-items:center"><button class="btn ghost" id="checkAcct" data-icon="refresh">Kiểm tra tài khoản</button><span class="inline-msg" id="acct"></span></div>
+      </div>
+      <div class="hint">Muốn dùng tài khoản này để dịch, chọn “Tài khoản RexAPF” ở mục Dịch &amp; AI.</div>
+    </section>
+
+    <!-- ============ NÂNG CAO ============ -->
+    <section class="view" id="v-advanced">
+      <header><h2>Nâng cao</h2><p>Bộ nhớ đệm và dữ liệu cục bộ.</p></header>
+      <div class="section">
+        <div class="line"><div class="l"><b>Xóa bộ nhớ đệm giọng VieNeu</b><small>Audio đã tạo được lưu để xem lại không tốn token. Xóa nếu muốn giải phóng dung lượng.</small></div>
+          <button class="btn ghost" id="clearCache" type="button">Xóa</button></div>
+        <div class="inline-msg" id="cacheMsg"></div>
+      </div>
+    </section>
+
+    <!-- ============ GIỚI THIỆU ============ -->
+    <section class="view about" id="v-about">
+      <header><h2>Giới thiệu</h2></header>
+      <div class="section">
+        <div class="brand"><span class="logo" data-logo style="width:44px;height:44px;border-radius:12px"></span><div><div class="name" style="font-size:18px">RexAPF <span>Translate</span></div><div class="tag" id="ver2"></div></div></div>
+        <p>Thuyết minh video YouTube sang ngôn ngữ bạn chọn: lấy phụ đề của video, dịch bằng AI và đọc bằng giọng Chrome hoặc VieNeu AI, tự giảm tiếng gốc khi đang đọc.</p>
+        <dl class="kv"><dt>Phím tắt</dt><dd>Bật/tắt nhanh trong popup của extension</dd><dt>Dữ liệu</dt><dd>API key chỉ lưu trên máy này (chrome.storage.local)</dd></dl>
+      </div>
+    </section>
+
+    <div class="savebar">
+      <span class="msg hint" id="result">Thay đổi chỉ áp dụng sau khi bấm Lưu</span>
+      <button class="btn ghost" id="vnPreview" data-icon="play">Nghe thử câu mẫu</button>
+      <button class="btn" id="save" data-icon="check">Lưu thay đổi</button>
+    </div>
+  </main>
+</div>
+<script type="module" src="options.js"></script>
 </body>
 </html>
