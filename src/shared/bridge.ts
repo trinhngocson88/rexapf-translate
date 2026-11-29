@@ -8,6 +8,8 @@ export interface CaptionTrackInfo {
   name: string;
   vssId: string;
   isTranslatable: boolean;
+  /** Phụ đề mặc định của audio đang phát (video lồng tiếng nhiều ngôn ngữ: chỉ track này là gốc). */
+  isDefault?: boolean;
 }
 
 export interface PlayerInfo {

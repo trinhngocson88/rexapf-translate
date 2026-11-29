@@ -107,14 +107,17 @@ function getPlayerInfo(): PlayerInfo | null {
   // Tránh dùng response cũ khi SPA đã chuyển video.
   const current = p?.getVideoData?.()?.video_id;
   if (current && current !== videoId) return null;
-  const list: any[] = resp?.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? [];
-  const tracks: CaptionTrackInfo[] = list.map((t) => ({
+  const tl = resp?.captions?.playerCaptionsTracklistRenderer;
+  const list: any[] = tl?.captionTracks ?? [];
+  const defIdx = defaultCaptionIndex(p, tl);
+  const tracks: CaptionTrackInfo[] = list.map((t, i) => ({
     baseUrl: String(t.baseUrl ?? ''),
     languageCode: String(t.languageCode ?? ''),
     kind: String(t.kind ?? ''),
     name: t.name?.simpleText ?? t.name?.runs?.map((r: any) => r.text).join('') ?? t.languageCode,
     vssId: String(t.vssId ?? ''),
     isTranslatable: !!t.isTranslatable,
+    isDefault: i === defIdx,
   }));
   return {
     videoId,
@@ -122,6 +125,26 @@ function getPlayerInfo(): PlayerInfo | null {
     tracks,
     isLive: !!resp?.videoDetails?.isLive,
   };
+}
+
+/**
+ * Chỉ số phụ đề mặc định theo audio đang phát. Video lồng tiếng tự động có một track ASR
+ * cho mỗi bản lồng tiếng; YouTube chỉ trả nội dung ASR khớp audio, nên phải chọn đúng track này.
+ */
+function defaultCaptionIndex(p: AnyPlayer | null, tl: any): number {
+  const audio: any[] = tl?.audioTracks ?? [];
+  if (!audio.length) return -1;
+  let cur: string | undefined;
+  try {
+    const a = p?.getAudioTrack?.();
+    cur = a?.id ?? a?.Hc?.id;
+  } catch {
+    /* bỏ qua */
+  }
+  const byId = cur ? audio.find((a) => a?.audioTrackId === cur) : undefined;
+  const at = byId ?? audio[tl?.defaultAudioTrackIndex ?? 0] ?? audio[0];
+  const idx = at?.defaultCaptionTrackIndex ?? at?.captionTrackIndices?.[0];
+  return typeof idx === 'number' ? idx : -1;
 }
 
 function buildUrl(base: string, languageCode: string, tlang?: string, track?: { kind?: string }): string {

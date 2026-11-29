@@ -163,11 +163,17 @@ function pickTrack(info: PlayerInfo): { track: CaptionTrackInfo; tlang?: string;
   const manualTarget = manual.find((t) => sameLang(t.languageCode, target));
   if (manualTarget) return { track: manualTarget, needsTranslate: false };
   // Video vốn nói ngôn ngữ đích → không cần thuyết minh.
-  if (asr.length && asr.every((t) => sameLang(t.languageCode, target)) && !manual.length) return 'same';
-  const pref = settings.sourceLang !== 'auto' ? settings.sourceLang : asr[0]?.languageCode ?? '';
+  const defTrack = tracks.find((t) => t.isDefault);
+  if (!manual.length && (defTrack ? defTrack.kind === 'asr' && sameLang(defTrack.languageCode, target) : asr.length && asr.every((t) => sameLang(t.languageCode, target))))
+    return 'same';
+  // Video lồng tiếng nhiều ngôn ngữ: chỉ ASR của audio đang phát là có nội dung → đặt lên đầu.
+  const def = tracks.find((t) => t.isDefault);
+  if (def) asr.sort((a, b) => Number(b === def) - Number(a === def));
+  const pref = settings.sourceLang !== 'auto' ? settings.sourceLang : def?.languageCode ?? asr[0]?.languageCode ?? '';
   const ordered = [
     ...manual.filter((t) => pref && sameLang(t.languageCode, pref)),
     ...manual.filter((t) => !sameLang(t.languageCode, target)),
+    ...asr.filter((t) => pref && sameLang(t.languageCode, pref)),
     ...asr.filter((t) => !sameLang(t.languageCode, target)),
   ];
   const src = ordered[0];

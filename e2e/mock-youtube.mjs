@@ -44,8 +44,11 @@ const html = (vid) => `<!doctype html><html><head><title>Mock - YouTube</title><
 </div>
 <script>
   const VID='${vid}';
-  const resp = { videoDetails: { videoId: VID, title: 'Mock talk' }, captions: { playerCaptionsTracklistRenderer: { captionTracks: [
-    { baseUrl: 'https://www.youtube.com/api/timedtext?v='+VID+'&caps=asr&signature=x', languageCode: 'en', kind: 'asr', name: { simpleText: 'English (auto-generated)' }, vssId: 'a.en', isTranslatable: true } ] } } };
+  const resp = { videoDetails: { videoId: VID, title: 'Mock talk' }, captions: { playerCaptionsTracklistRenderer: { captionTracks: ${CAPS === 'dubbed'
+    ? `['ar','en','fr'].map((l) => ({ baseUrl: 'https://www.youtube.com/api/timedtext?v='+VID+'&caps=asr&signature=x', languageCode: l, kind: 'asr', name: { simpleText: l }, vssId: 'a.'+l, isTranslatable: true })),
+    audioTracks: ['uk.10','en.4','fr.10'].map((id) => ({ captionTrackIndices: [1,0,2], defaultCaptionTrackIndex: 1, audioTrackId: id })), defaultAudioTrackIndex: 1`
+    : `[
+    { baseUrl: 'https://www.youtube.com/api/timedtext?v='+VID+'&caps=asr&signature=x', languageCode: 'en', kind: 'asr', name: { simpleText: 'English (auto-generated)' }, vssId: 'a.en', isTranslatable: true } ]`} } } };
   const p = document.getElementById('movie_player');
   p.getPlayerResponse = () => resp;
   p.getVideoData = () => ({ video_id: VID });
@@ -151,8 +154,9 @@ page.on('request', (r) => {
     return r.respond({ status: 200, headers: { 'accept-ranges': 'bytes' }, contentType: 'audio/wav', body: WAV });
   }
   if (u.pathname === '/api/timedtext') {
-    const ok = CAPS !== 'transcript' && (!REQUIRE_POT || u.searchParams.get('pot') === 'GOODTOKEN');
-    timedtextHits.push({ pot: u.searchParams.get('pot'), fmt: u.searchParams.get('fmt'), ok });
+    // dubbed: YouTube chỉ trả ASR của audio gốc (en); các track lồng tiếng (ar, fr) rỗng.
+    const ok = CAPS !== 'transcript' && (CAPS !== 'dubbed' || u.searchParams.get('lang') === 'en') && (!REQUIRE_POT || u.searchParams.get('pot') === 'GOODTOKEN');
+    timedtextHits.push({ pot: u.searchParams.get('pot'), fmt: u.searchParams.get('fmt'), lang: u.searchParams.get('lang'), ok });
     // srv3: chỉ trả nội dung khi đúng fmt=srv3 (json3 rỗng) — như video thật đang gặp.
     if (CAPS === 'srv3') return r.respond({ status: 200, contentType: 'text/xml', body: ok && u.searchParams.get('fmt') === 'srv3' ? captionSrv3 : '' });
     return r.respond({ status: 200, contentType: 'application/json', body: ok ? captionJson : '' });
@@ -242,6 +246,8 @@ const checks = REXAPF ? {
 } : {
   ...(CAPS === 'transcript'
     ? { 'timedtext rỗng → lấy bản chép lời (get_transcript)': transcriptCalls >= 1 }
+    : CAPS === 'dubbed'
+    ? { 'video lồng tiếng: chọn ASR của audio gốc (en), không lấy ar': timedtextHits.some((h) => h.ok) && !timedtextHits.some((h) => h.lang === 'ar') }
     : { [`lấy được phụ đề ${CAPS} qua URL có PoToken của player`]: timedtextHits.some((h) => h.pot === 'GOODTOKEN' && h.ok) }),
   'dịch theo lô (1 lần gọi LLM cho 10 câu)': llmCalls === 1,
   'đọc tuần tự câu 1–4 bằng vi-VN': ['1', '2', '3', '4'].every((n, i) => texts[i] === `Đây là câu số ${n}.`) && spoken.every((s) => s.lang === 'vi-VN'),
