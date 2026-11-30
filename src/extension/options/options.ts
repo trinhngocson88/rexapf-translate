@@ -71,7 +71,9 @@ function markDirty() {
 
 function syncBody() {
   document.querySelectorAll<HTMLElement>('[data-mode]').forEach((el) => (el.hidden = el.dataset.mode !== mode.value));
-  document.querySelectorAll<HTMLElement>('[data-tts]').forEach((el) => (el.hidden = el.dataset.tts !== provider.value));
+  document
+    .querySelectorAll<HTMLElement>('[data-tts]')
+    .forEach((el) => (el.hidden = el.dataset.tts !== provider.value && !('rxConn' in el.dataset && input('sttEnabled').checked)));
 }
 
 // ---------- Lưới giọng VieNeu ----------
@@ -209,6 +211,16 @@ async function rxCheck(silent = false) {
   if (!silent || !r?.ok) say('rxInfo', r?.ok ? 'ok' : 'err', r?.ok ? 'Key hợp lệ, máy chủ giọng hoạt động' : (r?.error ?? 'Lỗi'));
 }
 
+async function sttCheck() {
+  if (!input('rexapfApiKey').value.trim()) return say('sttInfo', 'err', 'Nhập API key RexAPF ở mục Giọng đọc trước');
+  if (!(await rxPrepare())) return;
+  say('sttInfo', 'hint', 'Đang kiểm tra…');
+  const r: any = await chrome.runtime.sendMessage({ type: 'stt.info' }).catch((e) => ({ ok: false, error: String(e) }));
+  if (!r?.ok) return say('sttInfo', 'err', r?.error ?? 'Lỗi');
+  if (!r.enabled) return say('sttInfo', 'err', 'Máy chủ RexAPF chưa bật nhận dạng giọng nói');
+  say('sttInfo', 'ok', `Còn ${Math.floor((r.remaining ?? 0) / 60)} phút miễn phí hôm nay`);
+}
+
 function renderChips() {
   $('vnChips').innerHTML = VOICE_CHIPS.map(
     (c) => `<button type="button" class="chip" data-chip="${c.id}" aria-pressed="${c.id === chip}">${esc(c.label)}</button>`,
@@ -310,11 +322,12 @@ async function save(): Promise<boolean> {
     vieneuVoice: vieneuVoice || 'Ban Mai',
     rexapfVoice,
     rexapfBaseUrl: input('rexapfBaseUrl').value.trim() || REXAPF_DEFAULT_BASE,
+    sttEnabled: input('sttEnabled').checked,
     voiceName: chromeSel.value,
   };
   const url = patch.mode === 'direct' ? patch.llmBaseUrl! : patch.serverUrl!;
   const vn = patch.ttsProvider === 'vieneu';
-  const rx = patch.ttsProvider === 'rexapf';
+  const rx = patch.ttsProvider === 'rexapf' || (!!patch.sttEnabled && !!input('rexapfApiKey').value.trim());
   const origins = [...new Set([originOf(url), vn ? VIENEU_ORIGIN : null, rx ? originOf(patch.rexapfBaseUrl!) : null].filter((x): x is string => !!x))];
   // permissions.request phải chạy ngay trong user-gesture: gộp mọi origin vào một lần xin quyền.
   const granted = origins.length ? await requestOrigins(origins) : true;
@@ -326,7 +339,7 @@ async function save(): Promise<boolean> {
     rexapfApiKey: input('rexapfApiKey').value.trim(),
   });
   dirty = false;
-  if (rx && granted) void rxCheck(true);
+  if (patch.ttsProvider === 'rexapf' && granted) void rxCheck(true);
   if (vn && granted) {
     if (!voices.length) void loadVoices();
     void balance(true);
@@ -395,6 +408,13 @@ async function main() {
     });
   }
 
+  input('sttEnabled').checked = s.sttEnabled;
+  input('sttEnabled').addEventListener('change', () => {
+    syncBody();
+    markDirty();
+  });
+  syncBody();
+  $('sttCheck').addEventListener('click', () => void sttCheck());
   sourceSel = new Select($('sourceLang'), { searchable: true, searchPlaceholder: 'Tìm ngôn ngữ…', onChange: markDirty });
   sourceSel.setItems(sourceLanguageItems(), s.sourceLang);
 

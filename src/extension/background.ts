@@ -4,7 +4,8 @@
  */
 import { getSecrets, getSettings } from '../shared/storage.ts';
 import { translateRobust } from '../shared/translate.ts';
-import { mapRexapfError, resolveRexVoice, rexapfSpeechBody, rexapfSpeechUrl } from '../shared/rexapf.ts';
+import { base64ToBytes, mapSttError, sttUrl, type SttResponse, type SttResult } from '../shared/stt.ts';
+import { mapRexapfError, REXAPF_DEFAULT_BASE, resolveRexVoice, rexapfSpeechBody, rexapfSpeechUrl } from '../shared/rexapf.ts';
 import type { AiTtsProvider, BgMessage, SynthResult, TranslateRequest, TranslateResult, TtsResult, Usage, VieneuVoice } from '../shared/types.ts';
 import { audioCacheKey, cleanForTts, mapVieneuError, speechBody, VIENEU_ORIGIN } from '../shared/vieneu.ts';
 import { AUDIO_CACHE, MAX_AUDIO_ENTRIES } from './audio-cache.ts';
@@ -272,6 +273,59 @@ async function vieneuAccount(): Promise<unknown> {
   return { ok: true, remaining: j.remaining, spendable: j.spendableTokens, total: j.totalRemainingTokens, plan: j.plan };
 }
 
+// ---------- Nhận dạng giọng nói (RexAPF /v1/audio/transcriptions) ----------
+/** Máy chủ chỉ cho mỗi người một đoạn đang xử lý: xếp hàng các yêu cầu (nhiều tab). */
+let sttQueue: Promise<unknown> = Promise.resolve();
+async function sttTranscribe(wavB64: string, language: string): Promise<SttResult> {
+  const [settings, secrets] = await Promise.all([getSettings(), getSecrets()]);
+  if (!secrets.rexapfApiKey) return { ok: false, fatal: true, error: 'Video không có phụ đề: cần API key RexAPF để nhận dạng giọng nói (Cài đặt → Giọng đọc)' };
+  const url = sttUrl(settings.rexapfBaseUrl || REXAPF_DEFAULT_BASE, language);
+  const run = async (): Promise<SttResult> => {
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${secrets.rexapfApiKey}`, 'content-type': 'audio/wav' },
+        body: base64ToBytes(wavB64),
+        signal: AbortSignal.timeout(120000),
+      });
+    } catch (e: any) {
+      const host = new URL(url);
+      if (e?.name !== 'TimeoutError' && !(await chrome.permissions.contains({ origins: [`${host.origin}/*`] }).catch(() => true)))
+        return { ok: false, fatal: true, error: `Chưa cấp quyền truy cập ${host.host} (mở Cài đặt → Lưu)` };
+      return { ok: false, fatal: false, error: `Không kết nối được RexAPF: ${e?.message ?? e}` };
+    }
+    const text = await res.text().catch(() => '');
+    if (!res.ok) return mapSttError(res.status, text, res.headers.get('retry-after'));
+    try {
+      const j = JSON.parse(text) as SttResponse;
+      return { ok: true, language: j.language ?? null, segments: Array.isArray(j.segments) ? j.segments : [], remainingSeconds: j.remaining_seconds };
+    } catch {
+      return { ok: false, fatal: false, error: 'RexAPF STT trả dữ liệu không hợp lệ' };
+    }
+  };
+  const p = sttQueue.then(run, run);
+  sttQueue = p.catch(() => undefined);
+  return p;
+}
+
+async function sttInfo(): Promise<{ ok: boolean; enabled?: boolean; remaining?: number; error?: string }> {
+  const [settings, secrets] = await Promise.all([getSettings(), getSecrets()]);
+  if (!secrets.rexapfApiKey) return { ok: false, error: 'Chưa nhập API key RexAPF' };
+  try {
+    const res = await fetch(sttUrl(settings.rexapfBaseUrl || REXAPF_DEFAULT_BASE, 'auto'), {
+      headers: { authorization: `Bearer ${secrets.rexapfApiKey}` },
+      signal: AbortSignal.timeout(15000),
+    });
+    const text = await res.text();
+    if (!res.ok) return { ok: false, error: mapSttError(res.status, text, null).error };
+    const j = JSON.parse(text);
+    return { ok: true, enabled: !!j.enabled, remaining: j.remaining_seconds };
+  } catch (e: any) {
+    return { ok: false, error: String(e?.message ?? e) };
+  }
+}
+
 chrome.runtime.onMessage.addListener((msg: BgMessage & { target?: string }, _sender, sendResponse) => {
   if (msg?.target === 'offscreen') return false; // dành cho offscreen document
   const run = async () => {
@@ -280,6 +334,10 @@ chrome.runtime.onMessage.addListener((msg: BgMessage & { target?: string }, _sen
         return synth(msg.provider, msg.text, msg.voice);
       case 'rexapf.check':
         return rexapfCheck();
+      case 'stt.transcribe':
+        return sttTranscribe(msg.wav, msg.language);
+      case 'stt.info':
+        return sttInfo();
       case 'audio.play':
         return playAudio(msg.url, msg.rate, msg.volume);
       case 'audio.stop':

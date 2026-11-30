@@ -69,13 +69,15 @@ XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, method: string, 
   return (origOpen as any).call(this, method, url, ...rest);
 } as typeof XMLHttpRequest.prototype.open;
 
-async function fetchText(url: string): Promise<string> {
+async function fetchCdn(url: string): Promise<Response> {
   const u = new URL(url, location.href);
   if (u.protocol !== 'https:' || u.hostname !== 'video.twimg.com') throw new Error('URL không hợp lệ');
   const r = await origFetch(u.href, { credentials: 'omit' });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return r.text();
+  return r;
 }
+const fetchText = async (url: string) => (await fetchCdn(url)).text();
+const fetchBytes = async (url: string) => (await fetchCdn(url)).arrayBuffer();
 
 async function getMaster(mediaId: string) {
   const hit = masters.get(mediaId);
@@ -100,6 +102,11 @@ window.addEventListener('message', async (ev: MessageEvent) => {
     payload = await fetchText(req.url).then(
       (text) => ({ kind: 'fetchText', ok: true, text }) as const,
       (e) => ({ kind: 'fetchText', ok: false, error: String((e as Error)?.message ?? e) }) as const,
+    );
+  } else if (req.kind === 'fetchBytes') {
+    payload = await fetchBytes(req.url).then(
+      (bytes) => ({ kind: 'fetchBytes', ok: true, bytes }) as const,
+      (e) => ({ kind: 'fetchBytes', ok: false, error: String((e as Error)?.message ?? e) }) as const,
     );
   }
   if (!payload) return;

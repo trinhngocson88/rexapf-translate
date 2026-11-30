@@ -44,3 +44,28 @@ export async function cacheSet(key: string, data: Record<number, string>): Promi
   if (evict.length) await chrome.storage.local.remove(evict);
   await chrome.storage.local.set({ [k]: data, [CACHE_INDEX]: index });
 }
+
+// ---- Cache bản nhận dạng giọng nói (video không có phụ đề) ----
+const STT_INDEX = 'sttIndex';
+const MAX_STT_VIDEOS = 60;
+export interface SttTranscript {
+  lang: string;
+  cues: { start: number; end: number; text: string }[];
+}
+
+export async function sttCacheGet(key: string): Promise<SttTranscript | null> {
+  const k = `stt:${key}`;
+  const r = await chrome.storage.local.get(k);
+  return (r[k] as SttTranscript) ?? null;
+}
+
+export async function sttCacheSet(key: string, data: SttTranscript): Promise<void> {
+  const k = `stt:${key}`;
+  const r = await chrome.storage.local.get(STT_INDEX);
+  let index = ((r[STT_INDEX] as string[]) ?? []).filter((x) => x !== k);
+  index.push(k);
+  const evict = index.length > MAX_STT_VIDEOS ? index.slice(0, index.length - MAX_STT_VIDEOS) : [];
+  index = index.slice(-MAX_STT_VIDEOS);
+  if (evict.length) await chrome.storage.local.remove(evict);
+  await chrome.storage.local.set({ [k]: data, [STT_INDEX]: index });
+}

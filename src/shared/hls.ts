@@ -45,19 +45,29 @@ export function parseMaster(text: string, baseUrl: string): HlsRendition[] {
   return out;
 }
 
-/** Danh sách segment (URL tuyệt đối) của media playlist; kèm init segment (#EXT-X-MAP) nếu có. */
-export function parseMediaPlaylist(text: string, baseUrl: string): { init?: string; segments: string[] } {
+/**
+ * Danh sách segment (URL tuyệt đối) của media playlist; kèm init segment (#EXT-X-MAP) nếu có
+ * và thời lượng từng segment (#EXTINF, giây).
+ */
+export function parseMediaPlaylist(text: string, baseUrl: string): { init?: string; segments: string[]; durations: number[] } {
   const segments: string[] = [];
+  const durations: number[] = [];
   let init: string | undefined;
+  let dur = NaN;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
     if (line.startsWith('#EXT-X-MAP:')) {
       const uri = parseAttrs(line.slice(11)).URI;
       if (uri) init = new URL(uri, baseUrl).href;
-    } else if (!line.startsWith('#')) segments.push(new URL(line, baseUrl).href);
+    } else if (line.startsWith('#EXTINF:')) dur = parseFloat(line.slice(8));
+    else if (!line.startsWith('#')) {
+      segments.push(new URL(line, baseUrl).href);
+      durations.push(Number.isFinite(dur) && dur > 0 ? dur : 0);
+      dur = NaN;
+    }
   }
-  return { init, segments };
+  return { init, segments, durations };
 }
 
 function vttTime(s: string): number {

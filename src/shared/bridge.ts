@@ -25,7 +25,9 @@ export type HookRequest =
   /** X: master playlist (m3u8) player đã tải cho mediaId. */
   | { kind: 'hls'; mediaId: string }
   /** X: tải file từ video.twimg.com trong ngữ cảnh trang (CDN chỉ cho phép origin x.com). */
-  | { kind: 'fetchText'; url: string };
+  | { kind: 'fetchText'; url: string }
+  /** X: tải nhị phân (segment audio fMP4) từ video.twimg.com. */
+  | { kind: 'fetchBytes'; url: string };
 
 export type HookResponse =
   | { kind: 'player'; info: PlayerInfo | null }
@@ -33,7 +35,9 @@ export type HookResponse =
   | { kind: 'captions'; ok: false; error: string }
   | { kind: 'hls'; master: { url: string; text: string } | null }
   | { kind: 'fetchText'; ok: true; text: string }
-  | { kind: 'fetchText'; ok: false; error: string };
+  | { kind: 'fetchText'; ok: false; error: string }
+  | { kind: 'fetchBytes'; ok: true; bytes: ArrayBuffer }
+  | { kind: 'fetchBytes'; ok: false; error: string };
 
 export interface BridgeEnvelope {
   channel: typeof BRIDGE;

@@ -40,6 +40,8 @@ export interface Settings {
   vieneuBaseUrl: string;
   rexapfVoice: string; // id giọng edge-tts, '' = tự chọn theo ngôn ngữ đích
   rexapfBaseUrl: string;
+  /** Video X không có phụ đề: nhận dạng giọng nói qua RexAPF (cần API key RexAPF). */
+  sttEnabled: boolean;
 }
 
 /** Bí mật lưu riêng trong chrome.storage.local. */
@@ -71,6 +73,7 @@ export const DEFAULT_SETTINGS: Settings = {
   vieneuBaseUrl: 'https://api.vieneu.io/api/v1',
   rexapfVoice: '',
   rexapfBaseUrl: 'https://rexapf.com',
+  sttEnabled: true,
 };
 
 export const DEFAULT_SECRETS: Secrets = { llmApiKey: '', licenseKey: '', vieneuApiKey: '', rexapfApiKey: '' };
@@ -119,6 +122,9 @@ export type BgMessage =
   | { type: 'ai.synth'; provider: AiTtsProvider; text: string; voice?: string }
   | { type: 'ai.preview'; provider: AiTtsProvider; text: string; voice: string; rate: number; volume: number }
   | { type: 'rexapf.check' }
+  /** Nhận dạng giọng nói một đoạn WAV 16 kHz (base64) qua RexAPF. */
+  | { type: 'stt.transcribe'; wav: string; language: string }
+  | { type: 'stt.info' }
   | { type: 'audio.play'; url: string; rate: number; volume: number }
   | { type: 'audio.stop' }
   | { type: 'vieneu.voices'; refresh?: boolean }

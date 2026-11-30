@@ -1,6 +1,6 @@
 {
   "name": "rexapf-vietsub",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "description": "Chrome extension thuyết minh (lồng tiếng dịch) video YouTube + backend proxy thương mại",

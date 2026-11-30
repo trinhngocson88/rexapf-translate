@@ -75,7 +75,8 @@ TTS=rexapf npm run e2e   # như trên với máy chủ RexAPF giả lập (edge-
 ```
 
 ## Giới hạn hiện tại / hướng tiếp
-- Cần video **có phụ đề** (thủ công hoặc tự động). Video không phụ đề/livestream → giai đoạn 2: `tabCapture` + STT.
+- YouTube cần video **có phụ đề** (thủ công hoặc tự động).
+- X: video có phụ đề tự động → dùng luôn; video **không phụ đề** → nhận dạng giọng nói qua RexAPF (`POST /v1/audio/transcriptions`, SenseVoice, miễn phí 120 phút/ngày, cần API key RexAPF). Audio lấy từ luồng HLS audio-only của X (bitrate thấp nhất), giải mã bằng `OfflineAudioContext` về 16 kHz mono, chia đoạn ~30 s đầu rồi ~90 s (cắt ở chỗ lặng, ≤ 120 s), gửi tuần tự, chỉ nhận dạng trước vị trí xem ~150 s; bản nhận dạng được lưu cho lần xem sau (`src/shared/stt.ts`).
 - YouTube đổi cơ chế phụ đề (PoToken) thường xuyên → page-hook dùng chính request của player; cần theo dõi khi YouTube cập nhật.
 - Giọng Chrome miễn phí phụ thuộc hệ điều hành; giọng VieNeu cần key riêng của khách (chưa có proxy VieNeu ở server).
 - Trước khi lên Chrome Web Store: chính sách quyền riêng tư, trang thanh toán (gắn license), tên/thương hiệu không dùng chữ "YouTube".

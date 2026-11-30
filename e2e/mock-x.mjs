@@ -4,6 +4,7 @@ import puppeteer from 'puppeteer-core';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
 
 const EXT = join(dirname(fileURLToPath(import.meta.url)), '../dist/extension');
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -17,6 +18,18 @@ const WAV = wav(60);
 const MAIN = '2127075334042382336'; // video đang xem, có tiếng, có phụ đề tự động
 const MUTED = '2125641730489782272'; // video tự phát tắt tiếng phía trên — không được chọn
 const NOSUB = '2127067062816141312'; // video không có phụ đề
+
+// Audio fMP4 thật của X (NASA, public domain): tách init + 28 fragment 3 s, phát 2 lần = 56 segment (~164 s).
+const AUD = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures/x-audio-nasa.mp4'));
+const styp = [];
+for (let o = 0; o < AUD.length; o += AUD.readUInt32BE(o)) if (AUD.toString('ascii', o + 4, o + 8) === 'styp') styp.push(o);
+const AUD_INIT = AUD.subarray(0, styp[0]);
+const AUD_FRAGS = styp.map((s, i) => AUD.subarray(s, styp[i + 1] ?? AUD.length));
+const AUD_SEGS = 56;
+const audioPl = (id) =>
+  `#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MAP:URI="/amplify_video/${id}/aud/init.mp4"\n` +
+  Array.from({ length: AUD_SEGS }, (_, k) => `#EXTINF:3.000,\n/amplify_video/${id}/aud/${k}.m4s\n`).join('') +
+  '#EXT-X-ENDLIST\n';
 
 const pad = (n) => String(n).padStart(2, '0');
 const ts = (s) => `00:00:${pad(Math.floor(s))}.${String(Math.round((s % 1) * 1000)).padStart(3, '0')}`;
@@ -54,16 +67,33 @@ ${tweet(NOSUB, { muted: false })}
 </script></body></html>`;
 
 let llmCalls = 0;
+const stt = { calls: [], active: 0, maxActive: 0 };
 const mock = http.createServer(async (req, res) => {
   res.setHeader('access-control-allow-origin', '*');
   res.setHeader('access-control-allow-headers', '*');
   if (req.method !== 'POST') return res.end();
-  let body = '';
-  for await (const c of req) body += c;
-  const j = JSON.parse(body);
+  const parts = [];
+  for await (const c of req) parts.push(c);
+  const raw = Buffer.concat(parts);
+  if (req.url.startsWith('/v1/audio/transcriptions')) {
+    // RexAPF STT giả lập: kiểm tra WAV 16 kHz mono PCM16, trả 1 câu mỗi 6 s (mốc tính trong đoạn).
+    stt.active++;
+    stt.maxActive = Math.max(stt.maxActive, stt.active);
+    const okWav = raw.toString('ascii', 0, 4) === 'RIFF' && raw.readUInt32LE(24) === 16000 && raw.readUInt16LE(22) === 1 && raw.readUInt16LE(34) === 16;
+    const dur = (raw.length - 44) / 32000;
+    stt.calls.push({ dur: +dur.toFixed(2), okWav, auth: req.headers.authorization, type: req.headers['content-type'], lang: new URL(req.url, 'http://x').searchParams.get('language') });
+    await new Promise((r) => setTimeout(r, 300));
+    stt.active--;
+    const n = stt.calls.length;
+    const segments = [];
+    for (let t = 0.5, k = 1; t + 2 < dur; t += 6, k++) segments.push({ id: k, start: t, end: t + 2.5, text: `Speech part ${n} line ${k}.`, language: 'en' });
+    res.setHeader('content-type', 'application/json');
+    return res.end(JSON.stringify({ text: segments.map((x) => x.text).join(' '), language: 'en', duration: dur, segments, remaining_seconds: 7000 }));
+  }
+  const j = JSON.parse(raw.toString());
   const lines = JSON.parse(j.messages[1].content.split('lines:\n')[1]);
   llmCalls++;
-  const t = lines.map((l) => l.text.replace('This is sentence number', 'Đây là câu số'));
+  const t = lines.map((l) => l.text.replace('This is sentence number', 'Đây là câu số').replace(/Speech part (\d+) line (\d+)/, 'Lời $1 câu $2'));
   res.setHeader('content-type', 'application/json');
   res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ t }) } }] }));
 });
@@ -114,6 +144,10 @@ page.on('request', (r) => {
     if (u.pathname.endsWith('/pl/master.m3u8')) return r.respond({ status: 200, headers: cors, contentType: 'application/x-mpegURL', body: master(id, id !== NOSUB) });
     if (u.pathname.endsWith('/pl/s0/subs.m3u8')) return r.respond({ status: 200, headers: cors, contentType: 'application/x-mpegURL', body: subsPl(id) });
     if (u.pathname.endsWith('/0/a.vtt')) return r.respond({ status: 200, headers: cors, contentType: 'text/vtt', body: vtt1 });
+    if (u.pathname.endsWith('/pl/mp4a/32000/a.m3u8')) return r.respond({ status: 200, headers: cors, contentType: 'application/x-mpegURL', body: audioPl(id) });
+    if (u.pathname.endsWith('/aud/init.mp4')) return r.respond({ status: 200, headers: cors, contentType: 'video/mp4', body: AUD_INIT });
+    const seg = u.pathname.match(/\/aud\/(\d+)\.m4s$/);
+    if (seg) return r.respond({ status: 200, headers: cors, contentType: 'video/mp4', body: AUD_FRAGS[+seg[1] % AUD_FRAGS.length] });
     if (u.pathname.endsWith('/0/b.vtt')) return r.respond({ status: 200, headers: cors, contentType: 'text/vtt', body: vtt2 });
   }
   return r.respond({ status: 404, body: '' });
@@ -158,7 +192,8 @@ const spoken = await sw.evaluate(() => globalThis.__spoken);
 const texts = spoken.map((s) => s.text);
 console.log('spoken', JSON.stringify(texts));
 
-// Chuyển sang video không có phụ đề.
+const llmCallsMain = llmCalls;
+// Chuyển sang video không có phụ đề, chưa có API key RexAPF → báo cần key.
 await page.evaluate(() => window.playNoSub());
 let noSubSt;
 for (let i = 0; i < 16; i++) {
@@ -168,6 +203,40 @@ for (let i = 0; i < 16; i++) {
 }
 console.log('nosub', JSON.stringify(noSubSt));
 
+// Nhập key RexAPF (máy chủ giả lập) → nhận dạng giọng nói, dịch, đọc.
+await sw.evaluate(async () => {
+  await chrome.storage.local.set({ secrets: { rexapfApiKey: 'sk_test_stt' } });
+  const cur = (await chrome.storage.sync.get('settings')).settings;
+  await chrome.storage.sync.set({ settings: { ...cur, rexapfBaseUrl: 'http://localhost:8899', sourceLang: 'en' } }); // đổi cài đặt → khởi động lại phiên
+  globalThis.__spoken = [];
+});
+let sttSt;
+const sttLog = [];
+for (let i = 0; i < 60; i++) {
+  await new Promise((r) => setTimeout(r, 500));
+  sttSt = await status();
+  sttLog.push(sttSt.message);
+  if (i % 4 === 0) console.log('stt', JSON.stringify({ state: sttSt.state, msg: sttSt.message, cues: sttSt.cues, tr: sttSt.translated, sp: sttSt.spoken, calls: stt.calls.length }));
+  if (sttSt.spoken >= 2 && stt.calls.length >= 3 && sttSt.cues > 20) break;
+}
+const sttSpoken = (await sw.evaluate(() => globalThis.__spoken)).map((s) => s.text);
+console.log('stt calls', JSON.stringify(stt.calls), 'spoken', JSON.stringify(sttSpoken));
+const segReq = cdn.filter((p) => p.includes(`/${NOSUB}/aud/`));
+
+// Mở lại video: dùng bản nhận dạng đã lưu, không gọi STT nữa.
+const callsBefore = stt.calls.length;
+await sw.evaluate(async () => {
+  const [tab] = await chrome.tabs.query({ url: 'https://x.com/*' });
+  await chrome.tabs.sendMessage(tab.id, { type: 'reload' });
+});
+let cachedSt;
+for (let i = 0; i < 12; i++) {
+  await new Promise((r) => setTimeout(r, 500));
+  cachedSt = await status();
+  if (cachedSt.state === 'ready' && cachedSt.cues) break;
+}
+console.log('cached', JSON.stringify(cachedSt));
+
 await browser.close();
 mock.close();
 
@@ -175,11 +244,18 @@ const checks = {
   'không thuyết minh video tự phát đang tắt tiếng': idleSt.state === 'idle' && !cdn.some((p) => p.includes(`/${MUTED}/pl/s0`)),
   'nhận video đang xem có tiếng (đúng mã media)': mainSt.videoId === MAIN,
   'đọc phụ đề tự động từ HLS (10 câu, bỏ cue trùng giữa 2 segment)': mainSt.cues === 10 && cdn.filter((p) => p.endsWith('.vtt')).length >= 2,
-  'dịch theo lô (1 lần gọi LLM)': llmCalls === 1,
+  'dịch theo lô (1 lần gọi LLM)': llmCallsMain === 1,
   'đọc tuần tự câu 1–4 bằng vi-VN': ['1', '2', '3', '4'].every((n, i) => texts[i] === `Đây là câu số ${n}.`) && spoken.every((s) => s.lang === 'vi-VN'),
   'giảm tiếng gốc khi đọc (20%) và khôi phục (100%)': Math.min(...vols) === 0.2 && Math.max(...vols) === 1,
   'phụ đề dịch nằm trong khung video X': overlayIn,
-  'video không có phụ đề → báo rõ': noSubSt.videoId === NOSUB && noSubSt.state === 'nocaptions',
+  'video không phụ đề, chưa có key RexAPF → báo cần key': noSubSt.videoId === NOSUB && noSubSt.state === 'error' && /API key RexAPF/.test(noSubSt.message),
+  'STT: tải init + segment audio qua trang (CORS x.com)': segReq.includes(`/amplify_video/${NOSUB}/aud/init.mp4`) && segReq.some((p) => p.endsWith('/55.m4s')),
+  'STT: gửi WAV 16 kHz mono PCM16, Bearer key, gợi ý ngôn ngữ en': stt.calls.length > 0 && stt.calls.every((c) => c.okWav && c.auth === 'Bearer sk_test_stt' && c.type === 'audio/wav' && c.lang === 'en'),
+  'STT: đoạn đầu ~30 s, sau ≤ 120 s, đủ thời lượng, gửi tuần tự':
+    stt.calls.length === 3 && stt.calls[0].dur <= 31 && stt.calls.every((c) => c.dur <= 120) && Math.abs(stt.calls.reduce((a, c) => a + c.dur, 0) - 161.4) < 1.5 && stt.maxActive === 1,
+  'STT: báo tiến trình nhận dạng': sttLog.some((m) => /nhận dạng giọng nói/i.test(m ?? '')),
+  'STT: câu các đoạn nối tiếp, dịch và đọc': sttSt.state === 'ready' && sttSt.cues >= 25 && sttSpoken.length >= 2 && sttSpoken.every((t) => /^Lời \d câu \d+\.$/.test(t)) && sttSt.track?.kind === 'asr',
+  'STT: mở lại dùng bản đã lưu, không gọi máy chủ': cachedSt.cues === sttSt.cues && stt.calls.length === callsBefore,
 };
 let failed = 0;
 for (const [k, v] of Object.entries(checks)) {

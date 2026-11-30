@@ -111,6 +111,12 @@
         <div class="sh"><b>Nguồn phụ đề</b></div>
         <div class="field"><div class="lbl">Ngôn ngữ gốc của video</div><div id="sourceLang" aria-label="Ngôn ngữ gốc"></div></div>
       </div>
+      <div class="section">
+        <div class="sh"><b>Nhận dạng giọng nói <span class="badge-ai">AI</span></b>
+          <label class="switch" title="Bật nhận dạng giọng nói"><input type="checkbox" id="sttEnabled" aria-label="Bật nhận dạng giọng nói" /><span></span></label></div>
+        <div class="hint">Video X không có phụ đề: RexAPF nghe lời nói (tiếng Anh, Trung, Nhật, Hàn, Quảng Đông) rồi dịch và thuyết minh. Miễn phí 120 phút/ngày, dùng API key RexAPF ở mục <a href="#voice">Giọng đọc</a>. Chỉ nhận dạng trước vị trí đang xem khoảng 2,5 phút và lưu lại để xem lại không tốn phút.</div>
+        <div style="display:flex;gap:8px;align-items:center"><button class="btn ghost" id="sttCheck" type="button" data-icon="plug">Kiểm tra phút còn lại</button><span class="inline-msg hint" id="sttInfo"></span></div>
+      </div>
       <div style="display:flex;gap:8px;align-items:center"><button class="btn ghost" id="test" data-icon="plug">Kiểm tra kết nối</button><span class="inline-msg" id="testMsg"></span></div>
     </section>
 
@@ -122,7 +128,7 @@
         <button class="pcard" data-value="rexapf" role="radio"><span class="ic" data-logo></span><span><b>RexAPF Voice<span class="badge-ai">AI</span></b><small>Giọng neural tự nhiên cho cả 12 ngôn ngữ, dùng API key RexAPF.</small></span><span class="radio"></span></button>
         <button class="pcard" data-value="vieneu" role="radio"><span class="ic" data-icon="wave"></span><span><b>VieNeu AI<span class="badge-ai">AI</span></b><small>700+ giọng Việt, dùng API key VieNeu của bạn.</small></span><span class="radio"></span></button>
       </div>
-      <div class="section" data-tts="rexapf">
+      <div class="section" data-tts="rexapf" data-rx-conn>
         <div class="sh"><b>Kết nối RexAPF</b><a href="https://rexapf.com/api-gateway/dashboard/keys" target="_blank" rel="noopener">Tạo API key ↗</a></div>
         <div class="grid2">
           <div class="field"><label class="lbl" for="rexapfApiKey">API key</label>
