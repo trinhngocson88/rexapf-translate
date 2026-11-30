@@ -1,3 +1,5 @@
+import type { XhsNote } from './xhs.ts';
+
 /** Kênh postMessage giữa page-hook (MAIN world) và content script (ISOLATED world). */
 export const BRIDGE = 'rexapf-vietsub';
 
@@ -27,7 +29,9 @@ export type HookRequest =
   /** X: tải file từ video.twimg.com trong ngữ cảnh trang (CDN chỉ cho phép origin x.com). */
   | { kind: 'fetchText'; url: string }
   /** X: tải nhị phân (segment audio fMP4) từ video.twimg.com. */
-  | { kind: 'fetchBytes'; url: string };
+  | { kind: 'fetchBytes'; url: string }
+  /** Xiaohongshu: thông tin video của ghi chú (từ state trang / API feed). */
+  | { kind: 'xhsNote'; noteId: string };
 
 export type HookResponse =
   | { kind: 'player'; info: PlayerInfo | null }
@@ -37,7 +41,8 @@ export type HookResponse =
   | { kind: 'fetchText'; ok: true; text: string }
   | { kind: 'fetchText'; ok: false; error: string }
   | { kind: 'fetchBytes'; ok: true; bytes: ArrayBuffer }
-  | { kind: 'fetchBytes'; ok: false; error: string };
+  | { kind: 'fetchBytes'; ok: false; error: string }
+  | { kind: 'xhsNote'; note: XhsNote | null };
 
 export interface BridgeEnvelope {
   channel: typeof BRIDGE;

@@ -71,7 +71,7 @@ export function parseMediaPlaylist(text: string, baseUrl: string): { init?: stri
 }
 
 function vttTime(s: string): number {
-  const p = s.trim().split(':').map(Number);
+  const p = s.trim().replace(',', '.').split(':').map(Number);
   return p.reduce((acc, v) => acc * 60 + v, 0);
 }
 
@@ -89,6 +89,13 @@ const decodeEntities = (s: string) =>
  * Có thể truyền nhiều file VTT (nhiều segment) — gộp, sắp xếp, bỏ cue trùng.
  */
 export function parseVtt(...texts: string[]): Chunk[] {
+  return parseCueText(texts);
+}
+
+/** SubRip (.srt, phụ đề Xiaohongshu): cùng cấu trúc khối, mốc giờ dùng dấu phẩy. */
+export const parseSrt = (text: string): Chunk[] => parseCueText([text.replace(/^\uFEFF/, '')]);
+
+function parseCueText(texts: string[]): Chunk[] {
   const chunks: Chunk[] = [];
   const seen = new Set<string>();
   for (const text of texts) {

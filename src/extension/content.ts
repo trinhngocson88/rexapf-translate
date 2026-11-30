@@ -1,14 +1,16 @@
 /**
- * Content script (ISOLATED world) trên youtube.com và x.com:
+ * Content script (ISOLATED world) trên youtube.com, x.com và xiaohongshu.com / rednote.com:
  *  - lấy phụ đề qua page-hook, gộp câu, dịch trước theo vị trí đang phát,
  *  - đọc thuyết minh đúng thời điểm (chrome.tts qua background),
  *  - giảm âm lượng tiếng gốc khi đang đọc, hiển thị phụ đề dịch.
  */
 import { BRIDGE, type BridgeEnvelope, type CaptionTrackInfo, type HookRequest, type HookResponse, type PlayerInfo } from '../shared/bridge.ts';
 import { findCueIndex, json3ToCues, json3ToCuesKeepLines, mergeChunks, type Json3 } from '../shared/captions.ts';
-import { parseMaster, parseMediaPlaylist, parseVtt, xMediaId } from '../shared/hls.ts';
+import { parseMaster, parseMediaPlaylist, parseSrt, parseVtt, xMediaId } from '../shared/hls.ts';
+import { isXhsHost, pickXhsSubtitle, xhsNoteIdFromPath, type XhsNote } from '../shared/xhs.ts';
 import { getLanguage, sameLang } from '../shared/languages.ts';
 import { planNext, updateCps } from '../shared/scheduler.ts';
+import { Mp4AudioSource } from '../shared/mp4-fetch.ts';
 import { cacheGet, cacheSet, getSettings, sttCacheGet, sttCacheSet } from '../shared/storage.ts';
 import {
   bytesToBase64,
@@ -116,7 +118,16 @@ function setStatus(patch: Partial<DubStatus>) {
   overlay.setBadge(status.state, status.message);
 }
 
-const SITE: 'youtube' | 'x' = /(^|\.)(x|twitter)\.com$/.test(location.hostname) ? 'x' : 'youtube';
+const SITE: 'youtube' | 'x' | 'xhs' = /(^|\.)(x|twitter)\.com$/.test(location.hostname)
+  ? 'x'
+  : isXhsHost(location.hostname)
+    ? 'xhs'
+    : 'youtube';
+
+/** Xiaohongshu: video của ghi chú đang mở (trang chi tiết hoặc popup từ feed). */
+function xhsVideo(): HTMLVideoElement | null {
+  return document.querySelector<HTMLVideoElement>('#noteContainer video, .note-detail-mask video, .note-container video, .player-container video');
+}
 
 // ---------- X: chọn video đang xem (timeline có nhiều video, tự phát khi tắt tiếng) ----------
 let xVideo: HTMLVideoElement | null = null;
@@ -141,10 +152,11 @@ function xPickVideo(): HTMLVideoElement | null {
 
 function video(): HTMLVideoElement | null {
   if (SITE === 'x') return xVideo?.isConnected ? xVideo : null;
+  if (SITE === 'xhs') return xhsVideo();
   return document.querySelector<HTMLVideoElement>('#movie_player video.html5-main-video, video.html5-main-video');
 }
 function adShowing(): boolean {
-  if (SITE === 'x') return false;
+  if (SITE !== 'youtube') return false;
   return !!document.querySelector('#movie_player.ad-showing, #movie_player.ad-interrupting');
 }
 function currentVideoId(): string | null {
@@ -152,6 +164,7 @@ function currentVideoId(): string | null {
     const v = xPickVideo();
     return v ? xIdOf(v) : null;
   }
+  if (SITE === 'xhs') return xhsVideo() ? xhsNoteIdFromPath(location.pathname) : null;
   const u = new URL(location.href);
   if (u.pathname === '/watch') return u.searchParams.get('v');
   const m = u.pathname.match(/^\/(shorts|live)\/([\w-]{6,})/);
@@ -327,10 +340,20 @@ async function loadX(mediaId: string): Promise<LoadResult | null> {
 const STT_LOOKAHEAD_S = 150;
 const FETCH_CONCURRENCY = 4;
 
+/**
+ * Nguồn audio cho nhận dạng: chia theo "phần" có thời lượng biết trước
+ * (X: segment HLS 3 s; Xiaohongshu: khung 3 s của file MP4).
+ */
+interface AudioFeed {
+  parts: HlsSegment[];
+  /** Tải + giải mã các phần liền nhau → PCM 16 kHz mono, và thời điểm bắt đầu thật. */
+  load(idx: number[]): Promise<{ pcm: Float32Array; start: number }>;
+}
+
 interface SttJob {
-  mediaId: string;
-  init?: string;
-  segs: HlsSegment[];
+  /** Khóa lưu bản nhận dạng (vd `x:<mediaId>`, `xhs:<noteId>`). */
+  key: string;
+  feed: AudioFeed;
   next: number;
   /** PCM 16 kHz chưa gửi (phần sau điểm cắt của lần trước). */
   carry: Float32Array;
@@ -366,15 +389,16 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R
   return out;
 }
 
-/** fMP4/AAC (init + các segment liền nhau) → PCM mono 16 kHz. */
-async function decodeAudio16k(parts: ArrayBuffer[]): Promise<Float32Array> {
+/** Audio nén (fMP4/AAC, ADTS…) → PCM mono 16 kHz. */
+async function decodeAudio16k(parts: Array<ArrayBuffer | Uint8Array>): Promise<Float32Array> {
   const total = parts.reduce((a, b) => a + b.byteLength, 0);
   const buf = new Uint8Array(total);
   let o = 0;
   for (const p of parts) {
-    buf.set(new Uint8Array(p), o);
+    buf.set(p instanceof Uint8Array ? p : new Uint8Array(p), o);
     o += p.byteLength;
   }
+  if (!total) return new Float32Array(0);
   const ctx = new OfflineAudioContext(1, 1, STT_SAMPLE_RATE);
   const ab = await ctx.decodeAudioData(buf.buffer);
   const ch0 = ab.getChannelData(0);
@@ -387,31 +411,86 @@ async function decodeAudio16k(parts: ArrayBuffer[]): Promise<Float32Array> {
   return out;
 }
 
+class AudioLoadError extends Error {
+  fatal: boolean;
+  constructor(message: string, fatal: boolean) {
+    super(message);
+    this.fatal = fatal;
+  }
+}
+
+/** X: segment audio fMP4 của HLS (tải qua x-hook vì CDN chỉ cho origin x.com). */
+function xAudioFeed(init: string | undefined, parts: HlsSegment[]): AudioFeed {
+  return {
+    parts,
+    async load(idx) {
+      const urls = [...(init ? [init] : []), ...idx.map((i) => parts[i]!.url)];
+      let bytes: ArrayBuffer[];
+      try {
+        bytes = await mapLimit(urls, FETCH_CONCURRENCY, hookBytes);
+      } catch (e) {
+        throw new AudioLoadError(`Lỗi tải audio X: ${(e as Error).message}`, false);
+      }
+      try {
+        return { pcm: await decodeAudio16k(bytes), start: parts[idx[0]!]!.start };
+      } catch {
+        throw new AudioLoadError('Không giải mã được audio video X', true);
+      }
+    },
+  };
+}
+
+/** Xiaohongshu: chỉ tải byte audio AAC của file MP4 (HTTP Range), đóng khung ADTS rồi giải mã. */
+async function xhsAudioFeed(urls: string[]): Promise<AudioFeed> {
+  const src = new Mp4AudioSource(urls);
+  try {
+    await src.open();
+  } catch (e) {
+    throw new AudioLoadError(`Lỗi đọc video: ${(e as Error).message}`, true);
+  }
+  const STEP = 3;
+  const parts: HlsSegment[] = [];
+  for (let t = 0; t < src.duration; t += STEP) parts.push({ url: '', start: t, duration: Math.min(STEP, src.duration - t) });
+  return {
+    parts,
+    async load(idx) {
+      const a = parts[idx[0]!]!;
+      const b = parts[idx[idx.length - 1]!]!;
+      let r: { adts: Uint8Array<ArrayBuffer>; start: number };
+      try {
+        r = await src.load(a.start, b.start + b.duration);
+      } catch (e) {
+        throw new AudioLoadError(`Lỗi tải audio: ${(e as Error).message}`, false);
+      }
+      try {
+        return { pcm: await decodeAudio16k([r.adts]), start: r.start };
+      } catch {
+        throw new AudioLoadError('Không giải mã được audio video', true);
+      }
+    },
+  };
+}
+
 /** Một bước: tải ~90 s audio kế tiếp, cắt ở chỗ lặng, gửi nhận dạng, nối câu mới vào job.cues. */
 async function sttStep(job: SttJob, isCurrent: () => boolean): Promise<Extract<SttResult, { ok: false }> | null> {
-  const idx = planSttBatch(job.segs, job.next, job.carry.length / STT_SAMPLE_RATE, job.next ? STT_TARGET_SECONDS : STT_FIRST_SECONDS);
-  const last = job.next + idx.length >= job.segs.length;
+  const parts = job.feed.parts;
+  const idx = planSttBatch(parts, job.next, job.carry.length / STT_SAMPLE_RATE, job.next ? STT_TARGET_SECONDS : STT_FIRST_SECONDS);
+  const last = job.next + idx.length >= parts.length;
   let pcm = job.carry;
   let start = job.carryStart;
   if (idx.length) {
-    const urls = [...(job.init ? [job.init] : []), ...idx.map((i) => job.segs[i]!.url)];
-    let parts: ArrayBuffer[];
+    let fresh: { pcm: Float32Array; start: number };
     try {
-      parts = await mapLimit(urls, FETCH_CONCURRENCY, hookBytes);
+      fresh = await job.feed.load(idx);
     } catch (e) {
-      return { ok: false, fatal: false, error: `Lỗi tải audio X: ${(e as Error).message}` };
+      const err = e as AudioLoadError;
+      return { ok: false, fatal: !!err.fatal, error: err.message };
     }
     if (!isCurrent()) return null;
-    let fresh: Float32Array;
-    try {
-      fresh = await decodeAudio16k(parts);
-    } catch {
-      return { ok: false, fatal: true, error: 'Không giải mã được audio video X' };
-    }
-    if (!pcm.length) start = job.segs[idx[0]!]!.start;
-    const merged = new Float32Array(pcm.length + fresh.length);
+    if (!pcm.length) start = fresh.start;
+    const merged = new Float32Array(pcm.length + fresh.pcm.length);
     merged.set(pcm);
-    merged.set(fresh, pcm.length);
+    merged.set(fresh.pcm, pcm.length);
     pcm = merged;
   }
   const cut = sttCutPoint(pcm, last);
@@ -477,7 +556,7 @@ async function loadXSpeech(mediaId: string, master: { url: string; text: string 
   const rate = (r: (typeof audio)[number]) => Number(r.groupId?.match(/(\d+)/)?.[1] ?? Infinity);
   const pick = audio.sort((a, b) => rate(a) - rate(b))[0];
   if (!pick) return { state: 'nocaptions', message: 'Video X này không có phụ đề và không có luồng audio riêng' };
-  let job: SttJob;
+  let feed: AudioFeed;
   try {
     const pl = parseMediaPlaylist(await hookText(pick.uri), pick.uri);
     if (token !== sessionToken) return null;
@@ -489,11 +568,18 @@ async function loadXSpeech(mediaId: string, master: { url: string; text: string 
       return seg;
     });
     if (!segs.length) return { state: 'nocaptions', message: 'Luồng audio rỗng' };
-    const pref = settings.sourceLang !== 'auto' ? settings.sourceLang : '';
-    job = { mediaId, init: pl.init, segs, next: 0, carry: new Float32Array(0), carryStart: 0, hint: sttLanguageHint(pref), lang: null, cues: [], done: false };
+    feed = xAudioFeed(pl.init, segs);
   } catch (e) {
     return { state: 'error', message: `Lỗi tải audio X: ${(e as Error).message}` };
   }
+  return runFirstStt(`x:${mediaId}`, feed, '', base);
+}
+
+/** Tạo job nhận dạng, chạy tới câu đầu tiên rồi trả phiên (phần còn lại chạy tiếp trong runStt). */
+async function runFirstStt(key: string, feed: AudioFeed, detectedLang: string, base: (lang: string, cues: Cue[], stt?: SttJob) => Loaded): Promise<LoadResult | null> {
+  const token = sessionToken;
+  const pref = settings.sourceLang !== 'auto' ? settings.sourceLang : detectedLang;
+  const job: SttJob = { key, feed, next: 0, carry: new Float32Array(0), carryStart: 0, hint: sttLanguageHint(pref), lang: null, cues: [], done: false };
   setStatus({ message: 'Video không có phụ đề — đang nhận dạng giọng nói…', track: { lang: '', kind: 'asr', name: 'Nhận dạng giọng nói' } });
   // Chạy tới khi có câu đầu tiên (đoạn đầu có thể chỉ là nhạc).
   while (!job.cues.length && !job.done) {
@@ -503,8 +589,78 @@ async function loadXSpeech(mediaId: string, master: { url: string; text: string 
   }
   if (!job.cues.length) return { state: 'nocaptions', message: 'Không nhận ra lời nói trong video' };
   const lang = job.lang ?? (job.hint !== 'auto' ? job.hint : 'auto');
-  if (job.done) void sttCacheSet(`x:${mediaId}`, { lang, cues: job.cues });
+  if (sameLang(lang, settings.targetLang)) return { state: 'same-lang', message: 'Video đã ở ngôn ngữ đích' };
+  if (job.done) void sttCacheSet(key, { lang, cues: job.cues });
   return base(lang, job.cues, job.done ? undefined : job);
+}
+
+// ---------- Xiaohongshu / rednote ----------
+async function loadXhs(noteId: string): Promise<LoadResult | null> {
+  const token = sessionToken;
+  let note: XhsNote | null = null;
+  for (let i = 0; i < 16 && !note; i++) {
+    const r = await hook<Extract<HookResponse, { kind: 'xhsNote' }>>({ kind: 'xhsNote', noteId }).catch(() => null);
+    if (token !== sessionToken) return null;
+    note = r?.note ?? null;
+    if (!note) await sleep(500);
+  }
+  if (!note) return { state: 'error', message: 'Không đọc được thông tin video Xiaohongshu (tải lại trang)' };
+  const title = (note.title || document.title).slice(0, 200);
+  const pref = settings.sourceLang !== 'auto' ? settings.sourceLang : '';
+
+  // 1) Phụ đề sẵn có của XHS (SRT: bản gốc + bản dịch zh/en).
+  const sub = pickXhsSubtitle(note.subtitles, pref, sameLang);
+  if (sub) {
+    if (sameLang(sub.language, settings.targetLang)) return { state: 'same-lang', message: 'Video đã ở ngôn ngữ đích' };
+    try {
+      const r = await fetch(sub.url, { credentials: 'omit' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const cues = mergeChunks(parseSrt(await r.text()));
+      if (token !== sessionToken) return null;
+      if (cues.length)
+        return {
+          title,
+          cues,
+          needsTranslate: true,
+          sourceLang: sub.language,
+          cacheKey: `xhs:${noteId}:${sub.language}:${settings.targetLang}:${settings.llmModel}`,
+          track: { lang: sub.language, kind: 'asr', name: sub.key === 'source' ? 'Phụ đề Xiaohongshu' : `Phụ đề Xiaohongshu (${sub.language})` },
+          readyMessage: 'Đang thuyết minh',
+        };
+    } catch {
+      /* phụ đề hết hạn/lỗi → nhận dạng giọng nói */
+    }
+  }
+
+  // 2) Không có phụ đề: nhận dạng giọng nói.
+  // note.hasVoice (XHS tự phân tích) hay sai với tiếng nước ngoài → không dùng để bỏ qua.
+  if (note.videoLanguage && sameLang(note.videoLanguage, settings.targetLang)) return { state: 'same-lang', message: 'Video đã ở ngôn ngữ đích' };
+  if (!settings.sttEnabled)
+    return { state: 'nocaptions', message: 'Video không có phụ đề (bật “Nhận dạng giọng nói” trong Cài đặt để thuyết minh)' };
+  const base = (lang: string, cues: Cue[], stt?: SttJob): Loaded => ({
+    title,
+    cues,
+    needsTranslate: true,
+    sourceLang: lang,
+    cacheKey: `xhs:${noteId}:stt:${settings.targetLang}:${settings.llmModel}`,
+    track: { lang, kind: 'asr', name: 'Nhận dạng giọng nói' },
+    readyMessage: 'Đang thuyết minh',
+    stt,
+  });
+  const cached = await sttCacheGet(`xhs:${noteId}`);
+  if (token !== sessionToken) return null;
+  if (cached?.cues.length) return base(cached.lang, cached.cues);
+  const s0 = note.streams[0];
+  if (!s0) return { state: 'error', message: 'Không tìm thấy luồng video' };
+  setStatus({ message: 'Video không có phụ đề — đang tải audio…', track: { lang: '', kind: 'asr', name: 'Nhận dạng giọng nói' } });
+  let feed: AudioFeed;
+  try {
+    feed = await xhsAudioFeed([s0.url, ...s0.backups]);
+  } catch (e) {
+    return { state: 'error', message: (e as Error).message };
+  }
+  if (token !== sessionToken) return null;
+  return runFirstStt(`xhs:${noteId}`, feed, note.videoLanguage ?? '', base);
 }
 
 /** Nhận dạng tiếp phần còn lại trong khi đang thuyết minh, luôn đi trước vị trí xem ~150 s. */
@@ -535,7 +691,7 @@ async function runStt(job: SttJob, s: Session) {
     }
   }
   if (alive() && job.done) {
-    void sttCacheSet(`x:${job.mediaId}`, { lang: job.lang ?? s.sourceLang, cues: job.cues });
+    void sttCacheSet(job.key, { lang: job.lang ?? s.sourceLang, cues: job.cues });
     setStatus({ message: 'Đang thuyết minh' });
   }
 }
@@ -548,7 +704,7 @@ async function startSession(videoId: string) {
   overlay.setText('');
   if (!settings.enabled) return setStatus({ state: 'disabled', message: 'Đã tắt', videoId });
   setStatus({ state: 'loading', message: 'Đang đọc phụ đề…', videoId, track: undefined, cues: 0, translated: 0, spoken: 0 });
-  const r = SITE === 'x' ? await loadX(videoId) : await loadYouTube(videoId);
+  const r = SITE === 'x' ? await loadX(videoId) : SITE === 'xhs' ? await loadXhs(videoId) : await loadYouTube(videoId);
   if (!r || token !== sessionToken) return;
   if (!('cues' in r)) return setStatus({ state: r.state, message: r.message });
   const { cues, cacheKey } = r;
@@ -786,6 +942,9 @@ function checkNavigation() {
   if (SITE === 'x') {
     const v = video();
     if (v) overlay.mount(v.closest<HTMLElement>('[data-testid="videoComponent"], [data-testid="videoPlayer"]') ?? v.parentElement);
+  } else if (SITE === 'xhs') {
+    const v = video();
+    if (v) overlay.mount(v.closest<HTMLElement>('.player-container, .media-container') ?? v.parentElement);
   } else overlay.mount(document.getElementById('movie_player'));
   if (id && id !== lastVideoId) {
     lastVideoId = id;

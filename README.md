@@ -1,6 +1,6 @@
 # VietSub Thuyết minh — Chrome Extension
 
-Nghe **thuyết minh** video YouTube sang ngôn ngữ bạn chọn (mặc định Tiếng Việt):
+Nghe **thuyết minh** video YouTube, X và Xiaohongshu (rednote) sang ngôn ngữ bạn chọn (mặc định Tiếng Việt):
 phụ đề video → AI dịch (API tương thích OpenAI) → giọng đọc miễn phí của Chrome, khớp theo thời gian video.
 
 ## Cài đặt (dev)
@@ -17,7 +17,7 @@ Trang Cài đặt tự mở: nhập **Base URL / API key / Model** → *Lưu & k
 > Windows: Settings → Time & language → Speech → Add voices → Vietnamese.
 
 ## Cách dùng
-Mở video YouTube → extension tự thuyết minh. Popup: bật/tắt, ngôn ngữ đích, bộ dịch (AI / YouTube auto-translate miễn phí), giọng, tốc độ, âm lượng tiếng gốc, phụ đề dịch.
+Mở video YouTube, X hoặc Xiaohongshu (www.xiaohongshu.com / www.rednote.com, không cần đăng nhập) → extension tự thuyết minh. Popup: bật/tắt, ngôn ngữ đích, bộ dịch (AI / YouTube auto-translate miễn phí), giọng, tốc độ, âm lượng tiếng gốc, phụ đề dịch.
 
 ## Giọng RexAPF Voice (khuyến nghị)
 Gọi `POST https://rexapf.com/v1/audio/speech` của 9router-mod với `model: "edge-tts/<giọng>"`. Đây là cùng engine giọng với tính năng “Trò chuyện” (`src/lib/speechSynthesis/voiceReplyTts.js`). Có giọng neural cho đủ 12 ngôn ngữ đích; danh sách giọng ghi sẵn trong `src/shared/rexapf-voices.ts`.
@@ -45,6 +45,8 @@ Lưu ý pháp lý: ToS VieNeu §5.1 cấm thương mại hóa/phân phối lại
 | Thư mục | Vai trò |
 |---|---|
 | `src/extension/page-hook.ts` | MAIN world: đọc danh sách phụ đề từ player, bắt URL/nội dung `timedtext` mà player tải (có PoToken) |
+| `src/extension/x-hook.ts`, `xhs-hook.ts` | MAIN world X / Xiaohongshu: bắt playlist HLS của X; đọc `__INITIAL_STATE__` + API feed của Xiaohongshu (phụ đề, luồng video) |
+| `src/shared/mp4.ts`, `mp4-fetch.ts` | Đọc bảng mẫu AAC trong MP4, tải riêng byte audio qua HTTP Range (multi-range), đóng khung ADTS để giải mã |
 | `src/extension/content.ts` | Chọn track, dịch trước theo lô (nhìn trước 120s), lịch đọc, ducking âm lượng, xử lý tua/pause/quảng cáo/SPA |
 | `src/extension/background.ts` | Gọi LLM hoặc server, đọc bằng `chrome.tts`; client VieNeu (tạo audio, cache, danh sách giọng, số dư) |
 | `src/extension/offscreen/` | Phát/đo thời lượng audio VieNeu ngoài trang YouTube |
@@ -72,11 +74,14 @@ npm test        # unit: gộp phụ đề, prompt/parse LLM, scheduler, server (
 npm run e2e     # nạp extension thật vào Chrome, YouTube giả lập (có PoToken) + LLM giả
 TTS=vieneu npm run e2e   # như trên với VieNeu giả lập: tạo/phát audio, không gọi trùng, key sai → giọng Chrome
 TTS=rexapf npm run e2e   # như trên với máy chủ RexAPF giả lập (edge-tts)
+npm run e2e:x   # X giả lập: phụ đề tự động + nhận dạng giọng nói
+npm run e2e:xhs   # rednote.com THẬT (mạng), LLM/STT giả lập: phụ đề SRT + nhận dạng giọng nói
 ```
 
 ## Giới hạn hiện tại / hướng tiếp
 - YouTube cần video **có phụ đề** (thủ công hoặc tự động).
 - X: video có phụ đề tự động → dùng luôn; video **không phụ đề** → nhận dạng giọng nói qua RexAPF (`POST /v1/audio/transcriptions`, SenseVoice, miễn phí 120 phút/ngày, cần API key RexAPF). Audio lấy từ luồng HLS audio-only của X (bitrate thấp nhất), giải mã bằng `OfflineAudioContext` về 16 kHz mono, chia đoạn ~30 s đầu rồi ~90 s (cắt ở chỗ lặng, ≤ 120 s), gửi tuần tự, chỉ nhận dạng trước vị trí xem ~150 s; bản nhận dạng được lưu cho lần xem sau (`src/shared/stt.ts`).
+- Xiaohongshu: video có phụ đề (SRT bản gốc, thường kèm zh/en) → dịch và đọc; video **không phụ đề** → nhận dạng giọng nói như X. Audio lấy từ file MP4 progressive: đọc `moov`, chỉ tải byte AAC qua multi-range trên `sns-video-bd.xhscdn.com` (~1,6 MB cho 100 s thay vì cả file); CDN không hỗ trợ thì tải một khoảng liền. Link phụ đề/video có chữ ký hết hạn → tải lại trang nếu lỗi.
 - YouTube đổi cơ chế phụ đề (PoToken) thường xuyên → page-hook dùng chính request của player; cần theo dõi khi YouTube cập nhật.
 - Giọng Chrome miễn phí phụ thuộc hệ điều hành; giọng VieNeu cần key riêng của khách (chưa có proxy VieNeu ở server).
 - Trước khi lên Chrome Web Store: chính sách quyền riêng tư, trang thanh toán (gắn license), tên/thương hiệu không dùng chữ "YouTube".

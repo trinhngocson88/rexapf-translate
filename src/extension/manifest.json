@@ -3,7 +3,7 @@
   "name": "RexAPF Translate – Thuyết minh video bằng AI",
   "short_name": "RexAPF Translate",
   "version": "0.1.0",
-  "description": "Thuyết minh video YouTube và X (Twitter) sang Tiếng Việt và nhiều ngôn ngữ khác: AI dịch phụ đề + giọng đọc tự nhiên (Chrome, RexAPF Voice hoặc VieNeu AI), khớp theo thời gian video.",
+  "description": "Thuyết minh video YouTube, X, Xiaohongshu sang Tiếng Việt và nhiều ngôn ngữ: AI dịch phụ đề hoặc nhận dạng giọng nói, giọng đọc tự nhiên.",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/16.png",
@@ -33,7 +33,9 @@
     "https://www.youtube.com/*",
     "https://m.youtube.com/*",
     "https://x.com/*",
-    "https://twitter.com/*"
+    "https://twitter.com/*",
+    "https://www.xiaohongshu.com/*",
+    "https://www.rednote.com/*"
   ],
   "optional_host_permissions": [
     "https://*/*",
@@ -64,10 +66,23 @@
     },
     {
       "matches": [
+        "https://www.xiaohongshu.com/*",
+        "https://www.rednote.com/*"
+      ],
+      "js": [
+        "xhs-hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
         "https://www.youtube.com/*",
         "https://m.youtube.com/*",
         "https://x.com/*",
-        "https://twitter.com/*"
+        "https://twitter.com/*",
+        "https://www.xiaohongshu.com/*",
+        "https://www.rednote.com/*"
       ],
       "js": [
         "content.js"
