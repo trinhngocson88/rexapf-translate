@@ -21,12 +21,19 @@ export interface PlayerInfo {
 
 export type HookRequest =
   | { kind: 'player' }
-  | { kind: 'captions'; videoId: string; baseUrl: string; languageCode: string; tlang?: string };
+  | { kind: 'captions'; videoId: string; baseUrl: string; languageCode: string; tlang?: string }
+  /** X: master playlist (m3u8) player đã tải cho mediaId. */
+  | { kind: 'hls'; mediaId: string }
+  /** X: tải file từ video.twimg.com trong ngữ cảnh trang (CDN chỉ cho phép origin x.com). */
+  | { kind: 'fetchText'; url: string };
 
 export type HookResponse =
   | { kind: 'player'; info: PlayerInfo | null }
   | { kind: 'captions'; ok: true; json: unknown }
-  | { kind: 'captions'; ok: false; error: string };
+  | { kind: 'captions'; ok: false; error: string }
+  | { kind: 'hls'; master: { url: string; text: string } | null }
+  | { kind: 'fetchText'; ok: true; text: string }
+  | { kind: 'fetchText'; ok: false; error: string };
 
 export interface BridgeEnvelope {
   channel: typeof BRIDGE;

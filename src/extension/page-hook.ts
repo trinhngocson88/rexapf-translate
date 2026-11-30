@@ -334,7 +334,8 @@ window.addEventListener('message', async (ev: MessageEvent) => {
   const req = msg.payload as HookRequest;
   let payload: HookResponse;
   if (req.kind === 'player') payload = { kind: 'player', info: getPlayerInfo() };
-  else payload = await loadCaptions(req);
+  else if (req.kind === 'captions') payload = await loadCaptions(req);
+  else return;
   const out: BridgeEnvelope = { channel: BRIDGE, dir: 'toContent', id: msg.id, payload };
   window.postMessage(out, '*');
 });

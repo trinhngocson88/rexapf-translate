@@ -48,9 +48,8 @@ export class Overlay {
     this.label = root.querySelector('.label')!;
   }
 
-  mount() {
-    const player = document.getElementById('movie_player');
-    if (player && this.host.parentElement !== player) player.appendChild(this.host);
+  mount(container: HTMLElement | null) {
+    if (container && this.host.parentElement !== container) container.appendChild(this.host);
   }
 
   setVisible(v: boolean) {

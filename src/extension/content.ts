@@ -1,11 +1,12 @@
 /**
- * Content script (ISOLATED world) trên youtube.com:
+ * Content script (ISOLATED world) trên youtube.com và x.com:
  *  - lấy phụ đề qua page-hook, gộp câu, dịch trước theo vị trí đang phát,
  *  - đọc thuyết minh đúng thời điểm (chrome.tts qua background),
  *  - giảm âm lượng tiếng gốc khi đang đọc, hiển thị phụ đề dịch.
  */
 import { BRIDGE, type BridgeEnvelope, type CaptionTrackInfo, type HookRequest, type HookResponse, type PlayerInfo } from '../shared/bridge.ts';
-import { findCueIndex, json3ToCues, json3ToCuesKeepLines, type Json3 } from '../shared/captions.ts';
+import { findCueIndex, json3ToCues, json3ToCuesKeepLines, mergeChunks, type Json3 } from '../shared/captions.ts';
+import { parseMaster, parseMediaPlaylist, parseVtt, xMediaId } from '../shared/hls.ts';
 import { getLanguage, sameLang } from '../shared/languages.ts';
 import { planNext, updateCps } from '../shared/scheduler.ts';
 import { cacheGet, cacheSet, getSettings } from '../shared/storage.ts';
@@ -55,7 +56,6 @@ interface Session {
   token: number;
   videoId: string;
   title: string;
-  track: CaptionTrackInfo;
   cues: Cue[];
   translations: Map<number, string>;
   spoken: Set<number>;
@@ -101,13 +101,42 @@ function setStatus(patch: Partial<DubStatus>) {
   overlay.setBadge(status.state, status.message);
 }
 
+const SITE: 'youtube' | 'x' = /(^|\.)(x|twitter)\.com$/.test(location.hostname) ? 'x' : 'youtube';
+
+// ---------- X: chọn video đang xem (timeline có nhiều video, tự phát khi tắt tiếng) ----------
+let xVideo: HTMLVideoElement | null = null;
+function xIdOf(v: HTMLVideoElement): string | null {
+  return xMediaId(v.poster) ?? xMediaId(v.currentSrc);
+}
+function visibleArea(v: HTMLVideoElement): number {
+  const r = v.getBoundingClientRect();
+  const w = Math.min(r.right, innerWidth) - Math.max(r.left, 0);
+  const h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+function xPickVideo(): HTMLVideoElement | null {
+  // Giữ video đang thuyết minh nếu vẫn còn trên trang, còn bật tiếng và chưa có video khác được bật tiếng phát.
+  const all = [...document.querySelectorAll<HTMLVideoElement>('video')].filter((v) => xIdOf(v));
+  const playing = all.filter((v) => !v.paused && !v.muted && v.volume > 0 && visibleArea(v) > 0);
+  if (xVideo?.isConnected && !xVideo.muted && (!xVideo.paused || !playing.length) && xIdOf(xVideo)) return xVideo;
+  playing.sort((a, b) => visibleArea(b) - visibleArea(a));
+  xVideo = playing[0] ?? null;
+  return xVideo;
+}
+
 function video(): HTMLVideoElement | null {
+  if (SITE === 'x') return xVideo?.isConnected ? xVideo : null;
   return document.querySelector<HTMLVideoElement>('#movie_player video.html5-main-video, video.html5-main-video');
 }
 function adShowing(): boolean {
+  if (SITE === 'x') return false;
   return !!document.querySelector('#movie_player.ad-showing, #movie_player.ad-interrupting');
 }
 function currentVideoId(): string | null {
+  if (SITE === 'x') {
+    const v = xPickVideo();
+    return v ? xIdOf(v) : null;
+  }
   const u = new URL(location.href);
   if (u.pathname === '/watch') return u.searchParams.get('v');
   const m = u.pathname.match(/^\/(shorts|live)\/([\w-]{6,})/);
@@ -193,6 +222,89 @@ async function getPlayerInfo(videoId: string): Promise<PlayerInfo | null> {
   return null;
 }
 
+// ---------- Nguồn phụ đề theo trang ----------
+interface Loaded {
+  title: string;
+  cues: Cue[];
+  needsTranslate: boolean;
+  sourceLang: string;
+  cacheKey: string;
+  track: { lang: string; kind: string; name: string };
+  readyMessage: string;
+}
+type LoadResult = Loaded | { state: DubStatus['state']; message: string };
+
+async function loadYouTube(videoId: string): Promise<LoadResult | null> {
+  const token = sessionToken;
+  const info = await getPlayerInfo(videoId);
+  if (token !== sessionToken) return null;
+  if (!info) return { state: 'error', message: 'Không đọc được thông tin video' };
+  const pick = pickTrack(info);
+  if (pick === null) return { state: 'nocaptions', message: 'Video không có phụ đề — chưa hỗ trợ (bản sau: nhận dạng giọng nói)' };
+  if (pick === 'same') return { state: 'same-lang', message: 'Video đã ở ngôn ngữ đích' };
+
+  const r = await hook<Extract<HookResponse, { kind: 'captions' }>>(
+    { kind: 'captions', videoId, baseUrl: pick.track.baseUrl, languageCode: pick.track.languageCode, tlang: pick.tlang },
+    45000,
+  ).catch((e) => ({ kind: 'captions', ok: false, error: String(e) }) as const);
+  if (token !== sessionToken) return null;
+  if (!r.ok) return { state: 'error', message: r.error };
+
+  const json = r.json as Json3;
+  return {
+    title: info.title,
+    cues: pick.needsTranslate ? json3ToCues(json) : json3ToCuesKeepLines(json),
+    needsTranslate: pick.needsTranslate,
+    sourceLang: pick.track.languageCode,
+    cacheKey: `${videoId}:${pick.track.vssId || pick.track.languageCode}:${settings.targetLang}:${settings.llmModel}`,
+    track: { lang: pick.track.languageCode, kind: pick.track.kind || 'manual', name: pick.track.name },
+    readyMessage: pick.needsTranslate ? 'Đang thuyết minh' : pick.tlang ? 'Thuyết minh (YouTube dịch)' : 'Thuyết minh (phụ đề gốc)',
+  };
+}
+
+async function hookText(url: string): Promise<string> {
+  const r = await hook<Extract<HookResponse, { kind: 'fetchText' }>>({ kind: 'fetchText', url }, 20000);
+  if (!r.ok) throw new Error(r.error);
+  return r.text;
+}
+
+/** X: phụ đề tự động (WebVTT) khai báo trong master playlist HLS của video. */
+async function loadX(mediaId: string): Promise<LoadResult | null> {
+  const token = sessionToken;
+  let master: { url: string; text: string } | null = null;
+  for (let i = 0; i < 16 && !master; i++) {
+    const r = await hook<Extract<HookResponse, { kind: 'hls' }>>({ kind: 'hls', mediaId }).catch(() => null);
+    if (token !== sessionToken) return null;
+    master = r?.master ?? null;
+    if (!master) await new Promise((res) => setTimeout(res, 500));
+  }
+  if (!master) return { state: 'error', message: 'Không đọc được luồng video X (tải lại trang)' };
+  const subs = parseMaster(master.text, master.url).filter((r) => r.type === 'SUBTITLES');
+  if (!subs.length) return { state: 'nocaptions', message: 'Video X này không có phụ đề — chưa hỗ trợ (bản sau: nhận dạng giọng nói)' };
+  const pref = settings.sourceLang !== 'auto' ? settings.sourceLang : '';
+  const sub = subs.find((r) => pref && r.language && sameLang(r.language, pref)) ?? subs.find((r) => !r.language || !sameLang(r.language, settings.targetLang));
+  if (!sub) return { state: 'same-lang', message: 'Video đã ở ngôn ngữ đích' };
+  try {
+    const pl = parseMediaPlaylist(await hookText(sub.uri), sub.uri);
+    const vtts = await Promise.all(pl.segments.slice(0, 60).map((u) => hookText(u)));
+    if (token !== sessionToken) return null;
+    const lang = sub.language ?? 'auto';
+    const article = video()?.closest('article');
+    const title = (article?.querySelector('[data-testid="tweetText"]')?.textContent ?? document.title).trim().slice(0, 200);
+    return {
+      title,
+      cues: mergeChunks(parseVtt(...vtts)),
+      needsTranslate: true,
+      sourceLang: lang,
+      cacheKey: `x:${mediaId}:${lang}:${settings.targetLang}:${settings.llmModel}`,
+      track: { lang, kind: sub.autoGenerated ? 'asr' : 'manual', name: sub.name ?? lang },
+      readyMessage: 'Đang thuyết minh',
+    };
+  } catch (e) {
+    return { state: 'error', message: `Lỗi tải phụ đề X: ${(e as Error).message}` };
+  }
+}
+
 // ---------- Khởi tạo phiên cho video ----------
 async function startSession(videoId: string) {
   const token = ++sessionToken;
@@ -201,27 +313,14 @@ async function startSession(videoId: string) {
   overlay.setText('');
   if (!settings.enabled) return setStatus({ state: 'disabled', message: 'Đã tắt', videoId });
   setStatus({ state: 'loading', message: 'Đang đọc phụ đề…', videoId, track: undefined, cues: 0, translated: 0, spoken: 0 });
-  const info = await getPlayerInfo(videoId);
-  if (token !== sessionToken) return;
-  if (!info) return setStatus({ state: 'error', message: 'Không đọc được thông tin video' });
-  const pick = pickTrack(info);
-  if (pick === null) return setStatus({ state: 'nocaptions', message: 'Video không có phụ đề — chưa hỗ trợ (bản sau: nhận dạng giọng nói)' });
-  if (pick === 'same') return setStatus({ state: 'same-lang', message: 'Video đã ở ngôn ngữ đích' });
-
-  const r = await hook<Extract<HookResponse, { kind: 'captions' }>>(
-    { kind: 'captions', videoId, baseUrl: pick.track.baseUrl, languageCode: pick.track.languageCode, tlang: pick.tlang },
-    45000,
-  ).catch((e) => ({ kind: 'captions', ok: false, error: String(e) }) as const);
-  if (token !== sessionToken) return;
-  if (!r.ok) return setStatus({ state: 'error', message: r.error });
-
-  const json = r.json as Json3;
-  const cues = pick.needsTranslate ? json3ToCues(json) : json3ToCuesKeepLines(json);
+  const r = SITE === 'x' ? await loadX(videoId) : await loadYouTube(videoId);
+  if (!r || token !== sessionToken) return;
+  if (!('cues' in r)) return setStatus({ state: r.state, message: r.message });
+  const { cues, cacheKey } = r;
   if (!cues.length) return setStatus({ state: 'nocaptions', message: 'Phụ đề rỗng' });
 
-  const cacheKey = `${videoId}:${pick.track.vssId || pick.track.languageCode}:${settings.targetLang}:${settings.llmModel}`;
   const translations = new Map<number, string>();
-  if (!pick.needsTranslate) cues.forEach((c, i) => translations.set(i, c.text));
+  if (!r.needsTranslate) cues.forEach((c, i) => translations.set(i, c.text));
   else {
     const cached = await cacheGet(cacheKey);
     for (const [k, v] of Object.entries(cached)) translations.set(Number(k), v);
@@ -231,13 +330,12 @@ async function startSession(videoId: string) {
   session = {
     token,
     videoId,
-    title: info.title,
-    track: pick.track,
+    title: r.title,
     cues,
     translations,
     spoken: new Set(),
-    needsTranslate: pick.needsTranslate,
-    sourceLang: pick.track.languageCode,
+    needsTranslate: r.needsTranslate,
+    sourceLang: r.sourceLang,
     cacheKey,
     translating: false,
     failures: 0,
@@ -248,11 +346,7 @@ async function startSession(videoId: string) {
   cpsEstimate = getLanguage(settings.targetLang).cps;
   const v = video();
   markSkippedBefore(v?.currentTime ?? 0);
-  setStatus({
-    state: 'ready',
-    message: pick.needsTranslate ? 'Đang thuyết minh' : pick.tlang ? 'Thuyết minh (YouTube dịch)' : 'Thuyết minh (phụ đề gốc)',
-    track: { lang: pick.track.languageCode, kind: pick.track.kind || 'manual', name: pick.track.name },
-  });
+  setStatus({ state: 'ready', message: r.readyMessage, track: r.track });
   void pumpTranslations();
 }
 
@@ -451,9 +545,12 @@ function bindVideo() {
 
 let lastVideoId: string | null = null;
 function checkNavigation() {
-  bindVideo();
-  overlay.mount();
   const id = currentVideoId();
+  bindVideo();
+  if (SITE === 'x') {
+    const v = video();
+    if (v) overlay.mount(v.closest<HTMLElement>('[data-testid="videoComponent"], [data-testid="videoPlayer"]') ?? v.parentElement);
+  } else overlay.mount(document.getElementById('movie_player'));
   if (id && id !== lastVideoId) {
     lastVideoId = id;
     void startSession(id);

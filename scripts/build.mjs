@@ -30,7 +30,7 @@ const copyStatic = () => {
 
 const common = { bundle: true, target: 'chrome116', sourcemap: watch ? 'inline' : false, minify: !watch, logLevel: 'info' };
 const builds = [
-  { entryPoints: { 'page-hook': join(src, 'page-hook.ts'), content: join(src, 'content.ts') }, format: 'iife', outdir: out },
+  { entryPoints: { 'page-hook': join(src, 'page-hook.ts'), 'x-hook': join(src, 'x-hook.ts'), content: join(src, 'content.ts') }, format: 'iife', outdir: out },
   {
     entryPoints: {
       background: join(src, 'background.ts'),

@@ -34,12 +34,12 @@ async function refreshStatus() {
     pill.hidden = true;
     box.hidden = true;
   };
-  if (!tab?.id || !tab.url?.match(/^https:\/\/(www|m)\.youtube\.com\//)) return idle('Mở một video YouTube để bắt đầu');
+  if (!tab?.id || !tab.url?.match(/^https:\/\/((www|m)\.youtube|x|twitter)\.com\//)) return idle('Mở một video YouTube hoặc X để bắt đầu');
   let s: DubStatus;
   try {
     s = (await chrome.tabs.sendMessage(tab.id, { type: 'getStatus' })) as DubStatus;
   } catch {
-    return idle('Tải lại trang YouTube (F5) để kích hoạt');
+    return idle('Tải lại trang (F5) để kích hoạt');
   }
   dot.className = `dot ${s.state === 'ready' ? 'ready' : s.state === 'loading' ? 'loading' : s.state === 'error' ? 'error' : ''}`;
   text.textContent = s.message;
