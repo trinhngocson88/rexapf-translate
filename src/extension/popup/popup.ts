@@ -34,7 +34,7 @@ async function refreshStatus() {
     pill.hidden = true;
     box.hidden = true;
   };
-  if (!tab?.id || !tab.url?.match(/^https:\/\/((www|m)\.youtube|x|twitter|www\.xiaohongshu|www\.rednote)\.com\//)) return idle('Mở video YouTube, X hoặc Xiaohongshu để bắt đầu');
+  if (!tab?.id || !tab.url?.match(/^https:\/\/((www|m)\.youtube|x|twitter|www\.xiaohongshu|www\.rednote|www\.douyin)\.com\//)) return idle('Mở video YouTube, X, Xiaohongshu hoặc Douyin để bắt đầu');
   let s: DubStatus;
   try {
     s = (await chrome.tabs.sendMessage(tab.id, { type: 'getStatus' })) as DubStatus;

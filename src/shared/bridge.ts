@@ -1,3 +1,4 @@
+import type { DouyinAweme } from './douyin.ts';
 import type { XhsNote } from './xhs.ts';
 
 /** Kênh postMessage giữa page-hook (MAIN world) và content script (ISOLATED world). */
@@ -31,7 +32,9 @@ export type HookRequest =
   /** X: tải nhị phân (segment audio fMP4) từ video.twimg.com. */
   | { kind: 'fetchBytes'; url: string }
   /** Xiaohongshu: thông tin video của ghi chú (từ state trang / API feed). */
-  | { kind: 'xhsNote'; noteId: string };
+  | { kind: 'xhsNote'; noteId: string }
+  /** Douyin: thông tin video (aweme) từ API / SSR của trang. */
+  | { kind: 'douyinAweme'; awemeId: string };
 
 export type HookResponse =
   | { kind: 'player'; info: PlayerInfo | null }
@@ -42,7 +45,8 @@ export type HookResponse =
   | { kind: 'fetchText'; ok: false; error: string }
   | { kind: 'fetchBytes'; ok: true; bytes: ArrayBuffer }
   | { kind: 'fetchBytes'; ok: false; error: string }
-  | { kind: 'xhsNote'; note: XhsNote | null };
+  | { kind: 'xhsNote'; note: XhsNote | null }
+  | { kind: 'douyinAweme'; aweme: DouyinAweme | null };
 
 export interface BridgeEnvelope {
   channel: typeof BRIDGE;

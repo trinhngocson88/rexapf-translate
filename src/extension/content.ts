@@ -11,6 +11,8 @@ import { isXhsHost, pickXhsSubtitle, xhsNoteIdFromPath, type XhsNote } from '../
 import { getLanguage, sameLang } from '../shared/languages.ts';
 import { planNext, updateCps } from '../shared/scheduler.ts';
 import { Mp4AudioSource } from '../shared/mp4-fetch.ts';
+import { DashAudioSource } from '../shared/dash.ts';
+import { douyinIdFromUrl, isDouyinHost, type DouyinAweme } from '../shared/douyin.ts';
 import { cacheGet, cacheSet, getSettings, sttCacheGet, sttCacheSet } from '../shared/storage.ts';
 import {
   bytesToBase64,
@@ -118,15 +120,35 @@ function setStatus(patch: Partial<DubStatus>) {
   overlay.setBadge(status.state, status.message);
 }
 
-const SITE: 'youtube' | 'x' | 'xhs' = /(^|\.)(x|twitter)\.com$/.test(location.hostname)
+const SITE: 'youtube' | 'x' | 'xhs' | 'douyin' = /(^|\.)(x|twitter)\.com$/.test(location.hostname)
   ? 'x'
   : isXhsHost(location.hostname)
     ? 'xhs'
-    : 'youtube';
+    : isDouyinHost(location.hostname)
+      ? 'douyin'
+      : 'youtube';
 
 /** Xiaohongshu: video của ghi chú đang mở (trang chi tiết hoặc popup từ feed). */
 function xhsVideo(): HTMLVideoElement | null {
   return document.querySelector<HTMLVideoElement>('#noteContainer video, .note-detail-mask video, .note-container video, .player-container video');
+}
+
+/**
+ * Douyin: video đang xem — trang /video/<id> (video-detail) hoặc video đang phát của feed / popup
+ * (`feed-active-video`, mã ở `data-e2e-vid`). Nhiều lớp (popup trên feed) → lấy cái đang hiện, đang phát.
+ */
+function douyinPick(): { v: HTMLVideoElement; id: string } | null {
+  const out: Array<{ v: HTMLVideoElement; id: string }> = [];
+  for (const v of document.querySelectorAll<HTMLVideoElement>('[data-e2e="feed-active-video"] video')) {
+    const id = v.closest('[data-e2e-vid]')?.getAttribute('data-e2e-vid');
+    if (id && /^\d{8,}$/.test(id)) out.push({ v, id });
+  }
+  const detail = document.querySelector<HTMLVideoElement>('[data-e2e="video-detail"] [data-e2e="player-container"] video, [data-e2e="video-detail"] video');
+  const urlId = douyinIdFromUrl(location.href);
+  if (detail && urlId) out.push({ v: detail, id: urlId });
+  const shown = out.filter((c) => visibleArea(c.v) > 0);
+  shown.sort((a, b) => Number(a.v.paused) - Number(b.v.paused) || visibleArea(b.v) - visibleArea(a.v));
+  return shown[0] ?? null;
 }
 
 // ---------- X: chọn video đang xem (timeline có nhiều video, tự phát khi tắt tiếng) ----------
@@ -153,6 +175,7 @@ function xPickVideo(): HTMLVideoElement | null {
 function video(): HTMLVideoElement | null {
   if (SITE === 'x') return xVideo?.isConnected ? xVideo : null;
   if (SITE === 'xhs') return xhsVideo();
+  if (SITE === 'douyin') return douyinPick()?.v ?? null;
   return document.querySelector<HTMLVideoElement>('#movie_player video.html5-main-video, video.html5-main-video');
 }
 function adShowing(): boolean {
@@ -165,6 +188,7 @@ function currentVideoId(): string | null {
     return v ? xIdOf(v) : null;
   }
   if (SITE === 'xhs') return xhsVideo() ? xhsNoteIdFromPath(location.pathname) : null;
+  if (SITE === 'douyin') return douyinPick()?.id ?? null;
   const u = new URL(location.href);
   if (u.pathname === '/watch') return u.searchParams.get('v');
   const m = u.pathname.match(/^\/(shorts|live)\/([\w-]{6,})/);
@@ -441,7 +465,7 @@ function xAudioFeed(init: string | undefined, parts: HlsSegment[]): AudioFeed {
 }
 
 /** Xiaohongshu: chỉ tải byte audio AAC của file MP4 (HTTP Range), đóng khung ADTS rồi giải mã. */
-async function xhsAudioFeed(urls: string[]): Promise<AudioFeed> {
+async function mp4AudioFeed(urls: string[]): Promise<AudioFeed> {
   const src = new Mp4AudioSource(urls);
   try {
     await src.open();
@@ -464,6 +488,33 @@ async function xhsAudioFeed(urls: string[]): Promise<AudioFeed> {
       }
       try {
         return { pcm: await decodeAudio16k([r.adts]), start: r.start };
+      } catch {
+        throw new AudioLoadError('Không giải mã được audio video', true);
+      }
+    },
+  };
+}
+
+/** Douyin: luồng audio DASH riêng (fMP4 + sidx) — chỉ tải các fragment cần, không tải video. */
+async function dashAudioFeed(urls: string[], indexEnd: number): Promise<AudioFeed> {
+  const src = new DashAudioSource(urls);
+  try {
+    await src.open(indexEnd);
+  } catch (e) {
+    throw new AudioLoadError(`Lỗi đọc audio: ${(e as Error).message}`, true);
+  }
+  const parts: HlsSegment[] = src.fragments.map((f) => ({ url: '', start: f.start, duration: f.duration }));
+  return {
+    parts,
+    async load(idx) {
+      let r: { bytes: Uint8Array<ArrayBuffer>; start: number };
+      try {
+        r = await src.load(idx[0]!, idx[idx.length - 1]!);
+      } catch (e) {
+        throw new AudioLoadError(`Lỗi tải audio: ${(e as Error).message}`, false);
+      }
+      try {
+        return { pcm: await decodeAudio16k([r.bytes]), start: r.start };
       } catch {
         throw new AudioLoadError('Không giải mã được audio video', true);
       }
@@ -655,12 +706,67 @@ async function loadXhs(noteId: string): Promise<LoadResult | null> {
   setStatus({ message: 'Video không có phụ đề — đang tải audio…', track: { lang: '', kind: 'asr', name: 'Nhận dạng giọng nói' } });
   let feed: AudioFeed;
   try {
-    feed = await xhsAudioFeed([s0.url, ...s0.backups]);
+    feed = await mp4AudioFeed([s0.url, ...s0.backups]);
   } catch (e) {
     return { state: 'error', message: (e as Error).message };
   }
   if (token !== sessionToken) return null;
   return runFirstStt(`xhs:${noteId}`, feed, note.videoLanguage ?? '', base);
+}
+
+// ---------- Douyin ----------
+async function loadDouyin(awemeId: string): Promise<LoadResult | null> {
+  const token = sessionToken;
+  let aw: DouyinAweme | null = null;
+  for (let i = 0; i < 8 && !aw; i++) {
+    const r = await hook<Extract<HookResponse, { kind: 'douyinAweme' }>>({ kind: 'douyinAweme', awemeId }).catch(() => null);
+    if (token !== sessionToken) return null;
+    aw = r?.aweme ?? null;
+    if (!aw) await sleep(1000);
+  }
+  if (!aw) return { state: 'error', message: 'Không đọc được thông tin video Douyin (tải lại trang)' };
+  // Douyin không có phụ đề cho khách → nhận dạng giọng nói.
+  if (!settings.sttEnabled)
+    return { state: 'nocaptions', message: 'Video Douyin không có phụ đề (bật “Nhận dạng giọng nói” trong Cài đặt để thuyết minh)' };
+  const title = (aw.title || document.title).slice(0, 200);
+  const base = (lang: string, cues: Cue[], stt?: SttJob): Loaded => ({
+    title,
+    cues,
+    needsTranslate: true,
+    sourceLang: lang,
+    cacheKey: `dy:${awemeId}:stt:${settings.targetLang}:${settings.llmModel}`,
+    track: { lang, kind: 'asr', name: 'Nhận dạng giọng nói' },
+    readyMessage: 'Đang thuyết minh',
+    stt,
+  });
+  const cached = await sttCacheGet(`dy:${awemeId}`);
+  if (token !== sessionToken) return null;
+  if (cached?.cues.length) return base(cached.lang, cached.cues);
+  setStatus({ message: 'Video không có phụ đề — đang tải audio…', track: { lang: '', kind: 'asr', name: 'Nhận dạng giọng nói' } });
+  let feed: AudioFeed | null = null;
+  let err = 'Không tìm thấy luồng audio';
+  // Ưu tiên luồng audio riêng (bitrate thấp nhất), rồi MP4 nhỏ nhất (chỉ tải byte audio).
+  for (const a of aw.audio) {
+    try {
+      feed = await dashAudioFeed(a.urls, a.indexEnd);
+      break;
+    } catch (e) {
+      err = (e as Error).message;
+    }
+    if (token !== sessionToken) return null;
+  }
+  for (const m of feed ? [] : aw.mp4.slice(0, 2)) {
+    try {
+      feed = await mp4AudioFeed(m.urls);
+      break;
+    } catch (e) {
+      err = (e as Error).message;
+    }
+    if (token !== sessionToken) return null;
+  }
+  if (token !== sessionToken) return null;
+  if (!feed) return { state: 'error', message: err };
+  return runFirstStt(`dy:${awemeId}`, feed, '', base);
 }
 
 /** Nhận dạng tiếp phần còn lại trong khi đang thuyết minh, luôn đi trước vị trí xem ~150 s. */
@@ -704,7 +810,14 @@ async function startSession(videoId: string) {
   overlay.setText('');
   if (!settings.enabled) return setStatus({ state: 'disabled', message: 'Đã tắt', videoId });
   setStatus({ state: 'loading', message: 'Đang đọc phụ đề…', videoId, track: undefined, cues: 0, translated: 0, spoken: 0 });
-  const r = SITE === 'x' ? await loadX(videoId) : SITE === 'xhs' ? await loadXhs(videoId) : await loadYouTube(videoId);
+  const r =
+    SITE === 'x'
+      ? await loadX(videoId)
+      : SITE === 'xhs'
+        ? await loadXhs(videoId)
+        : SITE === 'douyin'
+          ? await loadDouyin(videoId)
+          : await loadYouTube(videoId);
   if (!r || token !== sessionToken) return;
   if (!('cues' in r)) return setStatus({ state: r.state, message: r.message });
   const { cues, cacheKey } = r;
@@ -945,6 +1058,9 @@ function checkNavigation() {
   } else if (SITE === 'xhs') {
     const v = video();
     if (v) overlay.mount(v.closest<HTMLElement>('.player-container, .media-container') ?? v.parentElement);
+  } else if (SITE === 'douyin') {
+    const v = video();
+    if (v) overlay.mount(v.closest<HTMLElement>('.xgplayer, [data-e2e="player-container"], [data-e2e="feed-active-video"]') ?? v.parentElement);
   } else overlay.mount(document.getElementById('movie_player'));
   if (id && id !== lastVideoId) {
     lastVideoId = id;
